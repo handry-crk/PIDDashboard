@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 
 from app import domain as D, db as dbmod, config, storage as ST, launchboard as LB, wa as WA
 from app.main import app
+from app import config as _cfg
+_cfg.WA_ENABLED = True  # tests exercise the WhatsApp path unless a test turns it off
 
 H = lambda t: {"Authorization": f"Bearer {t}"}
 
@@ -237,10 +239,10 @@ def test_reset_data(c):
 def test_single_head_and_supervisor(c):
     th = c.post("/api/auth/admin-login", json={"pin": "1234"}).json()["token"]
     roles = c.get("/api/auth/roles").json()["roles"]
-    assert roles["pid_head"]["available"] is False and roles["pid_supervisor"]["holder"] == "Sinta"
+    assert roles["pid_head"]["available"] is False and roles["pid_supervisor"]["taken"] is True
     # second supervisor cannot self-register
     r = c.post("/api/auth/register", json={"name": "Budi", "email": "budi@citarasakuliner.com", "role": "pid_supervisor", "pin": "3333"})
-    assert r.status_code == 409 and "Sinta" in r.json()["detail"]
+    assert r.status_code == 409 and "sudah terisi" in r.json()["detail"]
     budi = c.post("/api/auth/register", json={"name": "Budi", "email": "budi@citarasakuliner.com", "role": "pid_staff", "pin": "3333"}).json()["member"]
     # admin cannot promote Budi while Sinta is active supervisor
     r = c.put(f"/api/members/{budi['id']}", headers=H(th), json={"role": "pid_supervisor"})
@@ -254,7 +256,7 @@ def test_single_head_and_supervisor(c):
     assert c.put(f"/api/members/{sinta['id']}", headers=H(th), json={"role": "pid_staff", "active": True}).status_code == 200
     # unchanged role edits (e.g. phone) still fine for the holder
     assert c.put(f"/api/members/{budi['id']}", headers=H(th), json={"phone": "081299990000"}).status_code == 200
-    assert c.get("/api/auth/roles").json()["roles"]["pid_supervisor"]["holder"] == "Budi"
+    assert c.get("/api/auth/roles").json()["roles"]["pid_supervisor"]["taken"] is True
 
 
 def test_registration_approval(c):
@@ -398,3 +400,30 @@ def test_audit_fixes(c):
     assert db.activity.count_documents({"projectId": pid}) > 0
     assert c.delete(f"/api/projects/{pid}", headers=H(th)).status_code == 200
     assert db.activity.count_documents({"projectId": pid}) == 0 and db.kandidat.count_documents({"projectId": pid}) == 0
+
+
+def test_whatsapp_off_uses_email(c, monkeypatch):
+    from app import config as cfg, jobs
+    called, mails = [], []
+    monkeypatch.setattr(cfg, "WA_ENABLED", False)
+    monkeypatch.setattr(WA, "_post", lambda *a, **k: called.append(a))
+    monkeypatch.setattr(jobs, "send_email", lambda to, subject, text: (mails.append((to, subject, text)), {"sent": True})[1])
+    monkeypatch.setenv("WA_SYNC", "1")
+    th = c.post("/api/auth/admin-login", json={"pin": "1234"}).json()["token"]
+    assert c.get("/api/state", headers=H(th)).json()["settings"]["waAvailable"] is False
+    db = dbmod.get_db()
+    head = db.members.find_one({"role": "pid_head", "active": True})
+    db.members.update_one({"id": head["id"]}, {"$set": {"phone": "081111111111", "email": "head@citarasakuliner.com"}, "$unset": {"resetSentAt": ""}})
+    assert WA.send(["081111111111"], "halo", "test", force=True)["ok"] is False
+    # PID Head forgot PIN: code goes by email only
+    r = c.post("/api/auth/forgot", json={"memberId": head["id"]})
+    assert r.status_code == 200 and "email" in r.json()["message"] and "WhatsApp" not in r.json()["message"]
+    assert any("Kode reset" in m[1] for m in mails)
+    # member forgot PIN: PID Head is told by email instead of WhatsApp
+    mid = c.post("/api/members", headers=H(th), json={"name": "Tanpa WA", "role": "viewer", "pin": "5555"}).json()["id"]
+    n = len(mails)
+    assert c.post("/api/auth/forgot", json={"memberId": mid}).json()["mode"] == "request"
+    assert len(mails) == n + 1 and "head@citarasakuliner.com" in mails[-1][0]
+    assert called == []
+    # role list no longer names who holds a seat
+    assert "holder" not in c.get("/api/auth/roles").json()["roles"]["pid_head"]

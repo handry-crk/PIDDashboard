@@ -54,7 +54,7 @@ User pertama = Admin. Admin PIN fallback default `1234` (ubah di Panel Admin).
 - `GET /api/public-metrics?key=<METRICS_API_KEY>` — untuk Service Excellence Dashboard / Daily Tracker
 - `POST /api/jobs/{digest|nudge|weekly|backup}/run` — jalankan manual (PID Head/Admin)
 
-## Notifikasi WhatsApp (Fonnte)
+## Notifikasi WhatsApp (Fonnte, nonaktif secara bawaan: set WA_ENABLED=true)
 1. Daftar di fonnte.com, hubungkan nomor WhatsApp pengirim (scan QR di menu Device), salin **token** device.
 2. Panel Admin → **Notifikasi WhatsApp** → isi token → aktifkan → **Kirim tes**.
 3. Untuk Weekly Update ke grup: masukkan nomor pengirim ke grup WhatsApp tim, ambil ID grup (`1203…@g.us`) dari dashboard Fonnte, isi di kolom grup.

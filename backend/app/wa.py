@@ -31,7 +31,7 @@ def wa_settings():
     s = get_db().settings.find_one({"id": "settings"}) or {}
     events = {**DEFAULT_EVENTS, **(s.get("waEvents") or {})}
     token = s.get("waToken") or os.getenv("FONNTE_TOKEN", "")
-    return {"enabled": bool(s.get("waEnabled")) and bool(token), "token": token, "group": s.get("waGroup") or "",
+    return {"enabled": config.WA_ENABLED and bool(s.get("waEnabled")) and bool(token), "token": token, "group": s.get("waGroup") or "",
             "events": events}
 
 
@@ -44,6 +44,8 @@ def norm_phone(p):
 
 def send(targets, message, event="manual", force=False):
     """Send one message to many targets (phones or a group id). Returns a result dict; never raises."""
+    if not config.WA_ENABLED:  # no network call, no log
+        return {"ok": False, "event": event, "reason": "WhatsApp tidak dipakai"}
     ws = wa_settings()
     targets = sorted({t if t.endswith("@g.us") else norm_phone(t) for t in targets if t} - {""})
     res = {"event": event, "targets": targets, "at": D.now_utc_iso(), "message": message[:400]}
@@ -79,9 +81,31 @@ def send(targets, message, event="manual", force=False):
 
 def send_async(targets, message, event):
     """Fire-and-forget so API requests are never slowed by Fonnte."""
+    if not config.WA_ENABLED:
+        return _email_instead(targets, message)
     if os.getenv("WA_SYNC") == "1":
         return send(targets, message, event)
     threading.Thread(target=send, args=(targets, message, event), daemon=True).start()
+
+
+def _email_instead(targets, message):
+    """WhatsApp off: the same notification goes to the recipients' email (if email is configured)."""
+    want = {norm_phone(t) for t in targets if t and not str(t).endswith("@g.us")} - {""}
+    to = [m.get("email") for m in clean_all(get_db().members.find({"active": True}))
+          if m.get("email") and norm_phone(m.get("phone")) in want]
+    if not to:
+        return {"ok": False, "reason": "Tidak ada email tujuan"}
+    text = message.replace("*", "")
+    subject = "PID Dashboard: " + text.strip().split("\n")[0][:80]
+
+    def run():
+        from . import jobs
+        jobs.send_email(to, subject, text)
+    if os.getenv("WA_SYNC") == "1":
+        run()
+    else:
+        threading.Thread(target=run, daemon=True).start()
+    return {"ok": True, "via": "email", "to": to}
 
 
 def phones(roles=None, ids=None):

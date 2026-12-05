@@ -2,7 +2,7 @@ import copy
 import secrets
 
 from .db import get_db, clean, clean_all
-from . import domain as D
+from . import config, domain as D
 
 
 # ---------- settings ----------
@@ -27,6 +27,8 @@ def public_settings(s):
     s.pop("adminPinHash", None)
     s["waHasToken"] = bool(s.pop("waToken", None))
     s.pop("launchWebhookSecret", None)
+    s["waAvailable"] = config.WA_ENABLED
+    s["emailAvailable"] = bool(config.RESEND_API_KEY or config.SMTP_HOST)
     return s
 
 

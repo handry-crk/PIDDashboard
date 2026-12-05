@@ -228,7 +228,7 @@ def role_availability():
     out = {}
     for r in D.ROLES:
         h = _role_holder(r)
-        out[r] = {"available": not h and (first or r != "pid_head"), "holder": h["name"] if h else None}
+        out[r] = {"available": not h and (first or r != "pid_head"), "taken": bool(h)}
     st = S.get_settings()
     return {"first": first, "roles": out, "mode": "first" if first else st.get("registrationMode", "approval"),
             "emailDomain": st.get("emailDomain", "")}
@@ -267,7 +267,7 @@ def register(body: RegisterIn):
         raise HTTPException(403, "Pendaftaran sedang ditutup. Minta Admin PID membuatkan akun untuk Anda")
     holder = _role_holder(body.role)
     if holder:
-        raise HTTPException(409, f"Role {SINGLE_ROLES[body.role]} sudah dipegang {holder['name']}. Hanya boleh 1 {SINGLE_ROLES[body.role]}; pilih role lain atau minta Admin memindahkan role")
+        raise HTTPException(409, f"Role {SINGLE_ROLES[body.role]} sudah terisi. Hanya boleh 1 {SINGLE_ROLES[body.role]}; pilih role lain atau minta Admin memindahkan role")
     if body.role == "pid_head" and not first:
         raise HTTPException(403, "Role PID Head hanya bisa diberikan Admin. Daftar dengan role lain, lalu minta Admin mengubah role Anda")
     pending = not first and mode == "approval"
@@ -356,14 +356,14 @@ def forgot_pin(body: dict = Body(...)):
         _, to = _issue_code(m)
         if not to:
             db.members.update_one({"id": m["id"]}, {"$unset": {"resetCodeHash": "", "resetCodeExp": ""}})
-            raise HTTPException(400, "Kode tidak bisa dikirim: nomor WhatsApp/email belum terisi atau WhatsApp belum aktif. "
-                                     "Gunakan PIN Admin (link darurat) lalu reset PIN dari menu Anggota tim")
+            raise HTTPException(400, "Kode tidak bisa dikirim karena email belum terisi atau pengiriman email belum aktif. "
+                                     "Masuk lewat link darurat (/?darurat) dengan PIN Admin, lalu reset PIN dari menu Anggota tim")
         return {"mode": "code", "message": f"Kode reset dikirim ke {' dan '.join(to)}"}
     db.members.update_one({"id": m["id"]}, {"$set": {"resetRequestedAt": D.now_utc_iso()}})
     WA.send_async(WA.phones(["pid_head"]) + [x.get("phone") for x in db.members.find({"isAdmin": True, "active": True})],
                   f"*Permintaan reset PIN*\n{m['name']} lupa PIN.\nBuka Saya → Akses & pendaftaran, lalu tekan *Kirim kode*.\n{WA.link()}",
                   "decisionRequest")
-    return {"mode": "request", "message": "Permintaan terkirim ke PID Head/Admin. Anda akan menerima kode reset lewat WhatsApp atau langsung dari Admin."}
+    return {"mode": "request", "message": "Permintaan terkirim ke PID Head/Admin. Minta kode reset 6 digit langsung ke PID Head/Admin, lalu tekan \"Sudah punya kode\"."}
 
 
 @app.post("/api/auth/reset")

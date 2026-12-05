@@ -55,10 +55,10 @@ function Profile({ me }) {
   const toast = useToast()
   const [f, setF] = useState({ email: me.email || '', phone: me.phone || '' })
   return (
-    <Section title="Profil" sub="Untuk notifikasi email & WhatsApp">
+    <Section title="Profil" sub="Email dipakai untuk notifikasi dan kode reset PIN">
       <div className="card p-3">
         <Field label="Email"><input className="inp" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
-        <Field label="WhatsApp"><input className="inp" inputMode="numeric" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+        <Field label="No. HP"><input className="inp" type="tel" autoComplete="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
         <button className="btn-p w-full" onClick={() => api(`/api/members/${me.id}`, { method: 'PUT', body: f }).then(() => toast('Profil tersimpan')).catch((e) => toast(e.message, 'err'))}>Simpan</button>
       </div>
     </Section>
@@ -216,7 +216,7 @@ function Admin({ state, reload }) {
         </div>
       </Section>
 
-      <WhatsApp members={state.members} me={me} />
+      {s.waAvailable && <WhatsApp members={state.members} me={me} />}
       <LaunchBoardSettings />
       {me.isAdmin && <AdminPin />}
       {me.isAdmin && <ResetData reload={reload} />}
@@ -260,7 +260,7 @@ function Akses({ state, reload, mode, domain, saveSettings }) {
       {code && <div className="card anim-in mb-3 border-hijau p-3">
         <div className="text-sm">Kode reset untuk <b>{code.name}</b></div>
         <div className="my-2 text-3xl font-extrabold tracking-[8px] text-bata">{code.code}</div>
-        <div className="text-xs text-char/65">{code.sentTo.length ? `Sudah dikirim ke ${code.sentTo.join(' dan ')}.` : 'WhatsApp/email tidak terkirim, sampaikan kode ini langsung.'} Berlaku {code.minutes} menit. Di halaman login: Lupa PIN → Sudah punya kode.</div>
+        <div className="text-xs text-char/65">{code.sentTo.length ? `Sudah dikirim ke ${code.sentTo.join(' dan ')}.` : 'Sampaikan kode ini langsung ke orangnya.'} Berlaku {code.minutes} menit. Di halaman login: Lupa PIN → Sudah punya kode.</div>
         <button className="btn-g mt-2 w-full border border-line text-xs" onClick={() => setCode(null)}>Tutup</button>
       </div>}
       {resets.length > 0 && <div className="mb-3">
@@ -309,7 +309,7 @@ function Akses({ state, reload, mode, domain, saveSettings }) {
           <Field label="Nama"><input className="inp" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <Field label="Role"><select className="inp" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
             {Object.entries(ROLES).map(([k, v]) => <option key={k} value={k} disabled={!!holder(k)}>{v}{holder(k) ? ` — sudah: ${holder(k).name}` : ''}</option>)}</select></Field>
-          <Field label="WhatsApp"><input className="inp" inputMode="numeric" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="08…" /></Field>
+          <Field label="No. HP"><input className="inp" type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="08…" /></Field>
           <Field label="Email"><input className="inp" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
           <Field label="PIN awal (4–6 digit)"><input className="inp tracking-[6px]" inputMode="numeric" maxLength={6} value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value })} /></Field>
           <div className="grid grid-cols-2 gap-2">
@@ -438,14 +438,14 @@ function ResetData({ reload }) {
   return (
     <Section fold defaultOpen={false} title="Reset data" sub="Hapus data uji coba">
       <div className="card border-bata p-3">
-        <div className="mb-3 text-xs text-char/75">Member, PIN, dan Settings (SLA, cadence, WhatsApp, Launch Board) tidak ikut terhapus. Backup otomatis dibuat sebelum reset.</div>
+        <div className="mb-3 text-xs text-char/75">Member, PIN, dan Settings (SLA, cadence, Launch Board) tidak ikut terhapus. Backup otomatis dibuat sebelum reset.</div>
         <button className="btn-o w-full" onClick={() => setOpen(true)}>Reset data…</button>
       </div>
       <Sheet open={open} onClose={() => setOpen(false)} title="Reset data"
         footer={<button className="btn-p w-full" disabled={busy || f.confirm.trim().toUpperCase() !== 'RESET' || !/^\d{4,6}$/.test(f.pin)} onClick={run}>{busy ? 'Mereset…' : 'Hapus permanen'}</button>}>
         <div className="mb-3 grid gap-2">
           {[['proyek', 'Proyek saja', 'Hapus semua proyek, kandidat, BOM, survey, komentar, lampiran proyek. Vendor & daftar harga tetap.'],
-            ['semua', 'Proyek + vendor', 'Seperti di atas, ditambah semua vendor, riwayat harga, lampiran vendor, dan log WhatsApp.']].map(([k, l, d]) => (
+            ['semua', 'Proyek + vendor', 'Seperti di atas, ditambah semua vendor, riwayat harga, dan lampiran vendor.']].map(([k, l, d]) => (
             <button key={k} onClick={() => setF({ ...f, scope: k })} className={`rounded-lg border-2 p-3 text-left ${f.scope === k ? 'border-bata bg-tint2' : 'border-line'}`}>
               <div className="text-sm font-bold">{l}</div><div className="text-xs text-char/70">{d}</div>
             </button>

@@ -28,6 +28,12 @@ function todayItems(state) {
   for (const s of state.slots) {
     if (s.flags.slotTerlambat && !s.flags.past && s.flags.slotKosong) items.push({ slot: s, tone: 'purple', text: `${s.label} belum punya proyek`, sub: 'Seharusnya sudah mulai — buat proyeknya', rank: 4 })
   }
+  if (head) {
+    const pend = state.members.filter((m) => m.pending).length
+    const res = state.members.filter((m) => m.active && m.resetRequestedAt).length
+    if (pend) items.push({ href: '#/saya', tone: 'amber', text: `${pend} pendaftar baru menunggu persetujuan`, sub: 'Buka Saya → Akses & pendaftaran', rank: -2 })
+    if (res) items.push({ href: '#/saya', tone: 'amber', text: `${res} anggota minta reset PIN`, sub: 'Buka Saya → Akses & pendaftaran, lalu tekan Kirim kode', rank: -1 })
+  }
   items.sort((a, b) => a.rank - b.rank)
   return items.slice(0, 5)
 }
@@ -64,7 +70,7 @@ export default function Beranda({ state, reload }) {
         {items.length ? (
           <div className="grid gap-2 md:grid-cols-2">
             {items.map((it, i) => (
-              <button key={i} onClick={() => it.p ? go(`#/proyek/${it.p.id}`) : onSlot(it.slot)}
+              <button key={i} onClick={() => it.href ? go(it.href) : it.p ? go(`#/proyek/${it.p.id}`) : onSlot(it.slot)}
                 style={{ animationDelay: `${i * 70}ms` }}
                 className={`anim-in relative flex items-center gap-3 overflow-hidden rounded-2xl bg-card p-3.5 pl-5 text-left shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition hover:-translate-y-0.5 hover:shadow-md active:scale-[.98]`}>
                 <span className="absolute inset-y-0 left-0 w-1.5" style={{ background: BAR[it.tone] }} />

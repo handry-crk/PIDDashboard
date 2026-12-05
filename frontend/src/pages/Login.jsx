@@ -47,12 +47,14 @@ export default function Login({ onLogin }) {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <div className="bg-bata px-6 pb-10 pt-8 text-cream">
-        <Logo light />
-        <div className="mt-4 text-[34px] font-extrabold leading-none">PID Dashboard</div>
-        <div className="mt-2 text-[15px] text-cream/85">Pantau menu baru dari ide sampai launch</div>
+      <div className="bg-bata text-cream">
+        <div className="mx-auto w-full max-w-md px-6 pb-8 pt-8 md:pb-10 md:pt-12">
+          <Logo light />
+          <div className="mt-4 text-[34px] leading-none"><span className="font-extrabold">PID</span> <span className="font-normal">Dashboard</span></div>
+          <div className="mt-2 text-[15px] text-cream/85">Pantau menu baru dari ide sampai launch</div>
+        </div>
       </div>
-      <form onSubmit={submit} className="mx-auto -mt-5 w-full max-w-md flex-1 rounded-t-2xl bg-cream px-6 pt-6">
+      <form onSubmit={submit} className="mx-auto w-full max-w-md flex-1 px-6 pt-6 md:pt-8">
         <div className={`mb-5 grid ${mode === 'admin' ? 'grid-cols-3' : 'grid-cols-2'} rounded-lg border border-line p-1 text-sm font-semibold`}>
           {[['login', 'Masuk'], ['register', 'Daftar'], ...(mode === 'admin' ? [['admin', 'Admin']] : [])].map(([k, l]) => (
             <button type="button" key={k} onClick={() => { setMode(k); setErr(''); setFp(null); setSent('') }} className={`min-h-[40px] rounded-md ${mode === k ? 'bg-bata text-cream' : 'text-char/70'}`}>{l}</button>
@@ -62,7 +64,7 @@ export default function Login({ onLogin }) {
           <Field label="Nama">
             <select className="inp" value={f.memberId} onChange={set('memberId')} required>
               <option value="">Pilih nama Anda</option>
-              {members.map((m) => <option key={m.id} value={m.id}>{m.name} · {ROLES[m.role]}</option>)}
+              {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </Field>
         )}
@@ -74,25 +76,25 @@ export default function Login({ onLogin }) {
           <>
             {regMode === 'approval' && <div className="mb-3 rounded-lg bg-tint2 p-3 text-xs">Akun baru perlu <b>disetujui Admin PID</b> sebelum bisa dipakai.</div>}
             {!members.length && <div className="mb-3 rounded-lg bg-tint2 p-3 text-xs">User pertama otomatis menjadi <b>Admin</b>. Disarankan PID Head mendaftar lebih dulu.</div>}
-            <Field label="Nama"><input className="inp" value={f.name} onChange={set('name')} required minLength={2} /></Field>
+            <Field label="Nama"><input className="inp" autoComplete="name" value={f.name} onChange={set('name')} required minLength={2} /></Field>
             <Field label="Role">
               <select className="inp" value={f.role} onChange={set('role')}>{Object.entries(ROLES).map(([k, v]) => {
                 const a = avail?.[k]
                 const taken = a && !a.available
-                return <option key={k} value={k} disabled={taken}>{v}{taken ? (a.holder ? ` — sudah: ${a.holder}` : ' — ditetapkan Admin') : ''}</option>
+                return <option key={k} value={k} disabled={taken}>{v}{taken ? (a.taken ? ' (sudah terisi)' : ' (ditetapkan Admin)') : ''}</option>
               })}</select>
             </Field>
-            <Field label={dom ? `Email kantor (@${dom})` : 'Email'}><input className="inp" type="email" value={f.email} onChange={set('email')} placeholder={`nama@${dom || 'citarasakuliner.com'}`} required={!!dom} /></Field>
-            <Field label="WhatsApp"><input className="inp" inputMode="numeric" value={f.phone} onChange={set('phone')} placeholder="08…" /></Field>
+            <Field label={dom ? `Email kantor (@${dom})` : 'Email'}><input className="inp" type="email" autoComplete="email" value={f.email} onChange={set('email')} placeholder={`nama@${dom || 'citarasakuliner.com'}`} required={!!dom} /></Field>
+            <Field label="No. HP (opsional)"><input className="inp" type="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="08…" /></Field>
           </>
         )}
-        {mode === 'login' && fp === 'pilih' && <div className="anim-in mb-4 text-xs text-char/65">PID Head menerima kode lewat WhatsApp/email. Anggota lain: permintaan dikirim ke PID Head, lalu kode dikirimkan ke Anda.</div>}
+        {mode === 'login' && fp === 'pilih' && <div className="anim-in mb-4 text-xs text-char/65">PID Head menerima kode lewat email. Anggota lain: permintaan masuk ke PID Head/Admin, lalu minta kode 6 digit langsung ke beliau.</div>}
         {mode === 'login' && fp === 'kode' && (
-          <Field label="Kode reset (6 digit)"><input className="inp tracking-[6px]" inputMode="numeric" maxLength={6} value={f.code} onChange={set('code')} required /></Field>
+          <Field label="Kode reset (6 digit)"><input className="inp tracking-[6px]" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={f.code} onChange={set('code')} required /></Field>
         )}
         {!(mode === 'register' && regMode === 'closed') && <>
         {!(mode === 'login' && fp === 'pilih') && <Field label={mode === 'admin' ? 'Admin PIN' : fp === 'kode' ? 'PIN baru (4–6 digit)' : 'PIN (4–6 digit)'}>
-          <input className="inp tracking-[6px]" type="password" inputMode="numeric" pattern="\d{4,6}" maxLength={6} value={f.pin} onChange={set('pin')} required />
+          <input className="inp tracking-[6px]" type="password" inputMode="numeric" autoComplete={mode === 'register' || fp === 'kode' ? 'new-password' : 'current-password'} pattern="\d{4,6}" maxLength={6} value={f.pin} onChange={set('pin')} required />
         </Field>}
         {err && <div className="mb-3 rounded-lg border border-bata bg-tint2 p-3 text-sm text-bata">{err}</div>}
         <button className="btn-p w-full" disabled={busy}>{busy ? 'Sebentar…' : mode === 'register' ? (regMode === 'open' ? 'Daftar & masuk' : 'Kirim pendaftaran') : fp === 'pilih' ? 'Reset PIN' : fp === 'kode' ? 'Simpan PIN baru & masuk' : 'Masuk'}</button>
@@ -102,7 +104,7 @@ export default function Login({ onLogin }) {
           {fp === 'pilih' && <button type="button" className="font-semibold text-bata" onClick={() => { setFp('kode'); setErr('') }}>Sudah punya kode</button>}
         </div>}
         </>}
-        <p className="mt-6 pb-8 text-center text-[11px] text-char/50">PT Citarasa Kuliner Indonesia · Cimol Bojot AA</p>
+        <p className="mt-6 pb-8 text-center text-xs text-char/75">PT Citarasa Kuliner Indonesia · Cimol Bojot AA</p>
       </form>
     </div>
   )

@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 
 from app import domain as D, db as dbmod
 from app.main import app
+from app import config as _cfg
+_cfg.WA_ENABLED = True  # tests exercise the WhatsApp path unless a test turns it off
 
 FIXED_TODAY = date(2026, 11, 10)
 
@@ -208,7 +210,7 @@ def test_regressions(c):
     th = c.post("/api/auth/admin-login", json={"pin": "1234"}).json()["token"]
     # only the first user may self-register as PID Head
     r = c.post("/api/auth/register", json={"name": "Orang Luar", "email": "orangluar@citarasakuliner.com", "role": "pid_head", "pin": "1111"})
-    assert r.status_code == 409 and "Handry" in r.json()["detail"]
+    assert r.status_code == 409 and "sudah terisi" in r.json()["detail"]
     st = c.get("/api/state", headers=H(th)).json()
     vc = next(p for p in st["projects"] if p["kode"] == "VC-2702-01")
     # planned override (whiteboard 9-23 Nov) is the deadline, not start+SLA

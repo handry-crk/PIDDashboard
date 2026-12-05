@@ -18,6 +18,8 @@ BACKUP_DIR = os.getenv("BACKUP_DIR", os.path.join(os.path.dirname(UPLOAD_DIR.rst
 STATIC_DIR = os.getenv("STATIC_DIR", os.path.join(os.path.dirname(__file__), "..", "static"))
 ENABLE_SCHEDULER = os.getenv("ENABLE_SCHEDULER", "true").lower() == "true"
 
+# WhatsApp (Fonnte) dimatikan secara bawaan: CRK tidak memakai WhatsApp API. Set WA_ENABLED=true untuk menghidupkan lagi.
+WA_ENABLED = os.getenv("WA_ENABLED", "false").lower() == "true"
 SMTP_HOST = os.getenv("SMTP_HOST", "")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USER = os.getenv("SMTP_USER", "")
