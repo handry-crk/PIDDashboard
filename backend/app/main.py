@@ -1631,7 +1631,8 @@ def public_direksi(request: Request, month: str = "", to: str = ""):
         raise HTTPException(401, "API key tidak valid")
     r = direksi_build(_dk_month(month or to[:7] or None))
     return {"app": "pid", "granularity": "month", "period": r["period"], "prev": r["prev"], "metrics": r["metrics"],
-            "attention": r["attention"], "notes": r["notes"], "asOf": D.now_utc_iso()}
+            "attention": r["attention"], "notes": r["notes"],
+            "texts": {"nextLaunch": r["nextLaunch"]["nama"]} if r.get("nextLaunch") else {}, "asOf": D.now_utc_iso()}
 
 
 # ======================= static frontend =======================

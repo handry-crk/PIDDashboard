@@ -249,6 +249,7 @@ def test_report_direksi(c):
     assert j["app"] == "pid" and j["granularity"] == "month" and j["period"]["running"] is True and j["notes"]["issues"] == "Vendor telat"
     assert {"key", "label", "unit", "agg", "better", "value", "prev", "target", "partial", "note"} <= set(j["metrics"][0])
     assert [x["value"] for x in j["metrics"]] == [x["value"] for x in d["metrics"]]
+    assert j["texts"] == ({"nextLaunch": d["nextLaunch"]["nama"]} if d["nextLaunch"] else {})
 
 
 def test_regressions(c):
