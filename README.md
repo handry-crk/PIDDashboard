@@ -104,3 +104,12 @@ Nudge supervisor 09:00 hari kerja · Daily digest 17:00 hari kerja · Weekly Upd
 ## Catatan
 - Upload disimpan di volume `/data/uploads` (S3 belum diaktifkan; lihat Iterasi di build spec).
 - Tanpa SMTP/Resend, email tidak terkirim tetapi teks digest/weekly tetap tampil di Panel Admin dan Reporting.
+
+## Report Direksi (menu standar crkgroup.app)
+
+Menu **Report Direksi** (`#/direksi`, hanya PID Head / Admin) menyajikan bahan meeting direksi per bulan dalam 6 slide: Ringkasan Periode, Proyek per Langkah & Kategori, Proyek Berjalan, Kalender Launch 6 Bulan, Perlu Perhatian, Catatan & Keputusan Meeting. Bisa dicetak ke PDF (A4 landscape, satu slide per halaman).
+
+- Tidak ada rumus baru: semua angka dari `S.report_payload()` (summary, flags proyek, slot launch) yang dipakai Beranda dan Laporan.
+- Posisi pipeline adalah posisi hari ini, jadi hanya diisi untuk bulan berjalan; untuk bulan lain report memuat jumlah launch bulan itu dan catatan meeting.
+- Catatan meeting tersimpan per bulan di koleksi `direksi_notes` dan ikut backup mingguan.
+- API: `GET /api/direksi/report?month=`, `PUT /api/direksi/notes?month=`, `GET /api/public-metrics/direksi?month=` (header `X-API-Key` = `METRICS_API_KEY`; bentuk standar untuk report.crkgroup.app).

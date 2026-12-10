@@ -206,6 +206,51 @@ def test_full_flow(c):
     assert c.post("/api/jobs/backup/run", headers=H(th)).json()["ok"]
 
 
+def test_report_direksi(c):
+    """Menu Report Direksi: akses, angka sama dengan summary yang sudah ada, catatan meeting, API bentuk standar."""
+    th = c.post("/api/auth/admin-login", json={"pin": "1234"}).json()["token"]
+    assert c.get("/api/direksi/report").status_code == 401
+    sid = next(x["id"] for x in c.get("/api/state", headers=H(th)).json()["members"] if x["name"] == "Sinta")
+    ts = c.post("/api/auth/login", json={"memberId": sid, "pin": "1111"})
+    assert ts.status_code == 200, ts.text
+    tok = ts.json()["token"]
+    assert c.get("/api/direksi/report", headers=H(tok)).status_code == 403                 # supervisor bukan PID Head
+    assert c.put("/api/direksi/notes", headers=H(tok), json={"highlights": "x"}).status_code == 403
+    assert c.get("/api/direksi/report?month=2026-13", headers=H(th)).status_code == 422
+    r = c.get("/api/direksi/report", headers=H(th))
+    assert r.status_code == 200, r.text
+    d = r.json()
+    m = {x["key"]: x for x in d["metrics"]}
+    pm = c.get("/api/public-metrics?key=change-me-metrics").json()
+    assert d["month"] == "2026-11" and d["isCurrent"] and d["canEdit"]
+    for k, src in (("activeProjects", "activeProjects"), ("onTrackPct", "onTrackPct"), ("overSla", "overSla"),
+                   ("launchesYtd", "launchesYtd"), ("emptySlotsNext3m", "emptySlotsNext3m")):
+        assert m[k]["value"] == pm[src], k                                   # tidak ada rumus sendiri
+    assert m["launchesYtd"]["target"] == pm["launchTargetYtd"]
+    assert len(d["projects"]) == pm["activeProjects"] and sum(s["count"] for s in d["byStage"]) == pm["activeProjects"]
+    assert len(d["byStage"]) == 7 and all(a["level"] in ("bad", "warn") and a["title"] and a["detail"] for a in d["attention"])
+    assert m["overSla"]["value"] == sum(1 for p in d["projects"] if p["lewatSla"])
+    # bulan lain: posisi pipeline tidak diisi, hanya launch bulan itu
+    dp = c.get("/api/direksi/report?month=2026-09", headers=H(th)).json()
+    mp = {x["key"]: x for x in dp["metrics"]}
+    assert not dp["isCurrent"] and mp["activeProjects"]["value"] is None and mp["launchesMonth"]["value"] == 0 and dp["attention"] == []
+    # catatan meeting
+    assert c.put("/api/direksi/notes", headers=H(th), json={"issues": "y" * 4001}).status_code == 422
+    n = c.put("/api/direksi/notes", headers=H(th), json={"highlights": " Dimsum on track ", "decisions": "Isi slot Maret"})
+    assert n.status_code == 200 and n.json()["highlights"] == "Dimsum on track" and n.json()["updatedBy"]
+    n2 = c.put("/api/direksi/notes", headers=H(th), json={"issues": "Vendor telat"}).json()
+    assert n2["decisions"] == "Isi slot Maret" and n2["issues"] == "Vendor telat"
+    # API standar
+    assert c.get("/api/public-metrics/direksi").status_code == 401
+    assert c.get("/api/public-metrics/direksi", headers={"X-API-Key": "salah"}).status_code == 401
+    p = c.get("/api/public-metrics/direksi?to=2026-11-10", headers={"X-API-Key": "change-me-metrics"})
+    assert p.status_code == 200, p.text
+    j = p.json()
+    assert j["app"] == "pid" and j["granularity"] == "month" and j["period"]["running"] is True and j["notes"]["issues"] == "Vendor telat"
+    assert {"key", "label", "unit", "agg", "better", "value", "prev", "target", "partial", "note"} <= set(j["metrics"][0])
+    assert [x["value"] for x in j["metrics"]] == [x["value"] for x in d["metrics"]]
+
+
 def test_regressions(c):
     th = c.post("/api/auth/admin-login", json={"pin": "1234"}).json()["token"]
     # only the first user may self-register as PID Head

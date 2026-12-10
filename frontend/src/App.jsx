@@ -11,6 +11,7 @@ import Saya from './pages/Saya.jsx'
 import Laporan from './pages/Laporan.jsx'
 import Survey from './pages/Survey.jsx'
 import Timeline from './pages/Timeline.jsx'
+import Direksi from './pages/Direksi.jsx'
 
 function useHash() {
   const [h, setH] = useState(window.location.hash || '#/beranda')
@@ -28,6 +29,7 @@ const NAV = [
   { key: 'proyek', label: 'Proyek', icon: 'M4 5h16M4 12h16M4 19h10' },
   { key: 'timeline', label: 'Timeline', icon: 'M3 5h18M7 3v4M17 3v4M4 9h16v11H4zM8 13h5M8 17h8', desktopOnly: true },
   { key: 'keputusan', label: 'Keputusan', icon: 'M5 13l4 4L19 7' },
+  { key: 'direksi', label: 'Report Direksi', icon: 'M4 5h16v11H4zM9 20h6M12 16v4M8 12v-2M12 12V8M16 12v-3', desktopOnly: true, headOnly: true },
   { key: 'vendor', label: 'Vendor', icon: 'M3 7h18l-2 12H5zM8 7V5a4 4 0 0 1 8 0v2' },
   { key: 'saya', label: 'Saya', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0' },
 ]
@@ -138,6 +140,7 @@ function Shell() {
   else if (page === 'proyek') body = <Proyek {...ctx} />
   else if (page === 'timeline') body = <Timeline {...ctx} present={present} />
   else if (page === 'keputusan') body = <Keputusan {...ctx} />
+  else if (page === 'direksi') body = isHead ? <Direksi {...ctx} /> : <div className="card p-5 text-sm">Report Direksi hanya untuk PID Head / Admin.</div>
   else if (page === 'vendor') body = <Vendor {...ctx} />
   else if (page === 'saya') body = <Saya {...ctx} onLogout={logout} />
   else body = <Beranda {...ctx} />
@@ -154,6 +157,7 @@ function Shell() {
           </div>
           <div className="flex flex-col items-end gap-0.5">
             <div className="flex items-center gap-1.5">
+              {isHead && <a href="#/direksi" className={`rounded-full border border-bata px-2.5 py-1 text-[11px] font-bold sm:hidden ${page === 'direksi' ? 'bg-bata text-cream' : 'text-bata'}`}>Direksi</a>}
               <a href={`/laporan?t=${state.settings.shareToken}`} target="_blank" rel="noreferrer" className="rounded-full border border-bata px-2.5 py-1 text-[11px] font-bold text-bata sm:hidden">Laporan ↗</a>
               <UserMenu me={state.me} onLogout={logout} />
             </div>
@@ -166,7 +170,7 @@ function Shell() {
       {/* desktop side nav */}
       <nav className="fixed inset-y-0 left-0 hidden w-[220px] flex-col border-r border-line bg-card px-3 py-5 sm:flex print:!hidden">
         <div className="mb-6 px-2"><Logo /></div>
-        {NAV.map((n) => (
+        {NAV.filter((n) => !n.headOnly || isHead).map((n) => (
           <a key={n.key} href={`#/${n.key}`} className={`mb-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold ${page === n.key || (!page && n.key === 'beranda') ? 'bg-bata text-cream' : 'text-char/80 hover:bg-tint2'}`}>
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={n.icon} /></svg>
             {n.label}{n.key === 'keputusan' && waiting > 0 && <span className="ml-auto rounded-full bg-amber px-1.5 text-[11px] text-white">{waiting}</span>}

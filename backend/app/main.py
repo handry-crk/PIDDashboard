@@ -1504,6 +1504,136 @@ def reset_data(body: dict = Body(...), me=Depends(current_member)):
     return {"ok": True, "scope": scope, "backup": backup.get("file"), "deleted": counts}
 
 
+# ======================= Report Direksi =======================
+# Bahan meeting direksi per bulan + API bentuk standar untuk report.crkgroup.app. Tidak ada rumus baru: semua angka dari
+# S.report_payload() (summary, flags proyek, slot launch) yang juga dipakai Beranda dan Laporan.
+DIREKSI_NOTE_FIELDS = ("highlights", "issues", "decisions")
+EFFECTIVE_LABEL = {"on_track": "Sesuai jadwal", "at_risk": "Berisiko", "blocked": "Tersendat", "not_started": "Belum mulai",
+                   "done": "Sudah launch", "dropped": "Dihentikan"}
+
+
+def _dk_month(m):
+    m = m or D.fdate(D.today())[:7]
+    try:
+        y, mo = m.split("-")
+        if len(m) != 7 or not (2020 <= int(y) <= 2100 and 1 <= int(mo) <= 12):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, "Format bulan harus YYYY-MM")
+    return m
+
+
+def _dk_prev(m):
+    y, mo = int(m[:4]), int(m[5:])
+    return f"{y - 1}-12" if mo == 1 else f"{y}-{mo - 1:02d}"
+
+
+def _dk_last_day(m):
+    import calendar
+    return f"{m}-{calendar.monthrange(int(m[:4]), int(m[5:]))[1]:02d}"
+
+
+def direksi_build(month):
+    r = S.report_payload()
+    sm, today = r["summary"], r["serverToday"]
+    cats = D.CATEGORIES
+    is_current = month == today[:7]
+    prevm = _dk_prev(month)
+    launched_in = lambda m: [p for p in r["launched"] if (p.get("launchedAt") or "")[:7] == m and (p.get("launchedAt") or "")[:10] <= today]
+    cur_l, prev_l = launched_in(month), launched_in(prevm)
+    now = (lambda v: v) if is_current else (lambda v: None)        # posisi pipeline hanya bermakna untuk bulan berjalan
+
+    def M(key, label, unit, better, value, prv=None, agg="last", partial=False, target=None, note=None):
+        return {"key": key, "label": label, "unit": unit, "agg": agg, "better": better, "value": value, "prev": prv,
+                "target": target, "partial": bool(partial and is_current), "note": note}
+
+    metrics = [
+        M("activeProjects", "Proyek berjalan", "proyek", "none", now(sm["activeProjects"])),
+        M("onTrackPct", "Sesuai jadwal", "%", "up", now(sm["onTrackPct"]), note=f"{sm['onTrack']} dari {sm['started']} proyek yang sudah mulai" if is_current else None),
+        M("overSla", "Lewat SLA langkah", "proyek", "down", now(sm["overSla"])),
+        M("waitingDecision", "Menunggu keputusan", "proyek", "down", now(sm["waitingDecision"])),
+        M("blocked", "Tersendat", "proyek", "down", now(sm["blocked"])),
+        M("atRisk", "Berisiko telat launch", "proyek", "down", now(sm["atRisk"])),
+        M("launchesMonth", "Launch bulan ini", "menu", "up", len(cur_l), len(prev_l), "sum", True),
+        M("launchesYtd", "Launch tahun berjalan", "menu", "up", now(sm["launchesYtd"]), target=sm["launchTargetYtd"] if is_current else None,
+          note="Target = total target launch setahun di Settings"),
+        M("emptySlotsNext3m", "Slot launch kosong 3 bulan ke depan", "slot", "down", now(sm["emptySlotsNext3m"])),
+    ]
+    active = [p for p in r["projects"] if p.get("status") not in ("done", "dropped")]
+    rows = [{"kode": p["kode"], "nama": p["nama"], "category": cats[p["category"]]["label"], "stage": p["currentStage"],
+             "stageName": p["stageName"], "status": p["flags"]["effectiveStatus"], "statusLabel": EFFECTIVE_LABEL.get(p["flags"]["effectiveStatus"], p["flags"]["effectiveStatus"]),
+             "lewatSla": p["flags"]["lewatSla"], "slaSisa": p["flags"].get("slaSisa"), "targetLaunch": p.get("targetLaunch"),
+             "daysToLaunch": p["flags"].get("daysToLaunch"), "progress": p["flags"].get("progress")} for p in active]
+    rows.sort(key=lambda x: (x["targetLaunch"] or "9999", x["kode"] or ""))
+    att = []
+    if is_current:
+        for p in rows:
+            if p["status"] == "blocked":
+                att.append({"level": "bad", "title": f"{p['kode']} {p['nama']}", "detail": f"Tersendat di langkah {p['stage']} ({p['stageName']}) dan butuh bantuan."})
+            elif p["lewatSla"]:
+                att.append({"level": "bad", "title": f"{p['kode']} {p['nama']}", "detail": f"Lewat SLA {abs(p['slaSisa'] or 0)} hari di langkah {p['stage']} ({p['stageName']})."})
+            elif p["status"] == "at_risk":
+                att.append({"level": "warn", "title": f"{p['kode']} {p['nama']}", "detail": "Sisa waktu langkah lebih panjang dari jarak ke target launch"
+                            + (f" ({p['daysToLaunch']} hari lagi)." if p["daysToLaunch"] is not None else ".")})
+        full = {p["id"]: p for p in S.all_projects_enriched()[0]}
+        waiting = [p for p in r["projects"] if full.get(p["id"], {}).get("waitingDecision")]
+        for p in waiting:
+            att.append({"level": "warn", "title": f"{p['kode']} {p['nama']}", "detail": f"Menunggu keputusan PID Head di langkah {p['currentStage']} ({p['stageName']})."})
+        empty = [s for s in r["slots"] if s["flags"]["slotKosong"] and S._months_ahead(s["period"], D.today()) < 3]
+        if empty:
+            att.append({"level": "warn", "title": f"{len(empty)} slot launch 3 bulan ke depan belum ada proyeknya",
+                        "detail": ", ".join(f"{cats[s['category']]['label']} {s['period']}" for s in empty[:8]) + ("…" if len(empty) > 8 else "") + "."})
+        att.sort(key=lambda a: a["level"] != "bad")
+    by_stage = [{"stage": s["n"], "nama": s["nama"], "count": sum(1 for p in rows if p["stage"] == s["n"])} for s in D.STAGES]
+    by_cat = [{"category": cats[c]["label"], "active": sum(1 for p in rows if p["category"] == cats[c]["label"]),
+               "launchedYtd": sum(1 for p in r["launched"] if p["category"] == c and (p.get("launchedAt") or "")[:4] == today[:4]),
+               "target": S.get_settings()["launchTargetPerYear"].get(c)} for c in D.CATEGORY_ORDER]
+    slots = [{"period": s["period"], "category": cats[s["category"]]["label"], "project": (s.get("project") or {}).get("nama"),
+              "launched": s["flags"]["launched"], "kosong": s["flags"]["slotKosong"], "terlambat": s["flags"]["slotTerlambat"]}
+             for s in r["slots"] if 0 <= S._months_ahead(s["period"], D.today()) < 6]
+    n = get_db().direksi_notes.find_one({"month": month}) or {}
+    return {"app": "pid", "month": month, "prevMonth": prevm, "isCurrent": is_current, "today": today,
+            "period": {"from": f"{month}-01", "to": today if is_current else _dk_last_day(month), "running": is_current},
+            "prev": {"from": f"{prevm}-01", "to": _dk_last_day(prevm)},
+            "metrics": metrics, "attention": att[:25], "attentionCount": len(att), "takeaway": sm["takeaway"].replace("**", "") if is_current else "",
+            "nextLaunch": sm["nextLaunch"] if is_current else None, "projects": rows, "byStage": by_stage, "byCategory": by_cat, "slots": slots,
+            "launched": [{"nama": p["nama"], "category": cats[p["category"]]["label"], "launchedAt": p["launchedAt"]} for p in cur_l],
+            "notes": {**{f: n.get(f, "") for f in DIREKSI_NOTE_FIELDS}, "updatedAt": n.get("updatedAt"), "updatedBy": n.get("updatedBy")}}
+
+
+@app.get("/api/direksi/report")
+def direksi_report(month: str = "", me=Depends(current_member)):
+    require(is_head(me), "Report Direksi hanya untuk PID Head / Admin")
+    return {**direksi_build(_dk_month(month or None)), "canEdit": True}
+
+
+@app.put("/api/direksi/notes")
+def direksi_notes(body: dict = Body(...), month: str = "", me=Depends(current_member)):
+    require(is_head(me), "Report Direksi hanya untuk PID Head / Admin")
+    month = _dk_month(month or None)
+    db = get_db()
+    old = db.direksi_notes.find_one({"month": month}) or {}
+    data = {}
+    for f in DIREKSI_NOTE_FIELDS:
+        v = body.get(f, old.get(f, ""))
+        if not isinstance(v, str) or len(v) > 4000:
+            raise HTTPException(422, "Catatan maksimal 4.000 karakter per kolom")
+        data[f] = v.strip()
+    meta = {"updatedAt": D.now_utc_iso(), "updatedBy": me.get("name")}
+    db.direksi_notes.update_one({"month": month}, {"$set": {"month": month, **data, **meta}}, upsert=True)
+    return {**data, **meta}
+
+
+@app.get("/api/public-metrics/direksi")
+def public_direksi(request: Request, month: str = "", to: str = ""):
+    """Bentuk standar semua app crkgroup.app. `month`, atau `to` (tanggal) untuk bulan yang memuatnya. Kunci di header X-API-Key."""
+    if not secrets.compare_digest(request.headers.get("x-api-key") or "", config.METRICS_API_KEY):
+        raise HTTPException(401, "API key tidak valid")
+    r = direksi_build(_dk_month(month or to[:7] or None))
+    return {"app": "pid", "granularity": "month", "period": r["period"], "prev": r["prev"], "metrics": r["metrics"],
+            "attention": r["attention"], "notes": r["notes"], "asOf": D.now_utc_iso()}
+
+
 # ======================= static frontend =======================
 static_dir = os.path.abspath(config.STATIC_DIR)
 if os.path.isdir(static_dir):

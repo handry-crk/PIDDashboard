@@ -152,7 +152,7 @@ def job_backup(force=False):
     db = get_db()
     from . import storage as ST
     data = {c: clean_all(db[c].find({})) for c in
-            ["members", "projects", "kandidat", "bom", "vendors", "slots", "activity", "comments", "settings", "files", "surveys", "responses", "walog", "vendorPrices"]}
+            ["members", "projects", "kandidat", "bom", "vendors", "slots", "activity", "comments", "settings", "files", "surveys", "responses", "walog", "vendorPrices", "direksi_notes"]}
     name = f"pid-backup-{datetime.now(config.TZ).strftime('%Y%m%d-%H%M%S')}.json"
     loc = ST.save(name, json.dumps(data, default=str).encode(), "application/json", prefix="backups")
     ST.prune_backups(8)
