@@ -37,6 +37,8 @@ async def lifespan(app):
 
 
 app = FastAPI(title="CRK PID Dashboard", version="1.1.0", lifespan=lifespan)
+from .crk_setup import crk  # noqa: E402
+app.include_router(crk.router)
 app.include_router(survey_router)
 
 
@@ -284,19 +286,26 @@ def register(body: RegisterIn):
 
 
 @app.post("/api/auth/login")
-def login(body: dict = Body(...)):
+def login(request: Request, body: dict = Body(...)):
     db = get_db()
     m = db.members.find_one({"id": body.get("memberId")})
     if m and m.get("pending"):
         raise HTTPException(403, "Akun Anda masih menunggu persetujuan Admin PID")
     if not m or not m.get("active", True):
+        crk.record_sync("gagal masuk", None, request, name=str(body.get("memberId") or "")[:60], detail="Nama tidak dikenal")
         raise HTTPException(404, "Nama tidak ditemukan atau tidak aktif")
     m = clean(m)
-    lock_check(m)
+    try:
+        lock_check(m)
+    except HTTPException:
+        crk.record_sync("gagal masuk", m, request, detail="Akun terkunci")
+        raise
     if not verify_pin(str(body.get("pin", "")), m["pinHash"]):
         register_fail(m)
+        crk.record_sync("gagal masuk", m, request, detail="PIN salah")
         raise HTTPException(401, "PIN salah. Periksa kembali PIN Anda")
     db.members.update_one({"id": m["id"]}, {"$set": {"failedPins": 0, "lockedUntil": None}})
+    crk.record_sync("masuk", m, request)
     return {"token": new_session(m["id"]), "member": {k: m[k] for k in ("id", "name", "role", "isAdmin")}}
 
 
@@ -401,22 +410,28 @@ def admin_send_reset_code(mid: str, me=Depends(current_member)):
 
 
 @app.post("/api/auth/admin-login")
-def admin_login(body: dict = Body(...)):
+def admin_login(request: Request, body: dict = Body(...)):
     db = get_db()
     s = S.get_settings()
     pin = str(body.get("pin", ""))
     ok = verify_pin(pin, s["adminPinHash"]) if s.get("adminPinHash") else pin == config.DEFAULT_ADMIN_PIN
     if not ok:
+        crk.record_sync("gagal masuk", None, request, name="Admin PIN", detail="Admin PIN salah")
         raise HTTPException(401, "Admin PIN salah")
     admin = db.members.find_one({"isAdmin": True, "active": True})
     if not admin:
         raise HTTPException(404, "Belum ada Admin. Register user pertama terlebih dahulu")
+    crk.record_sync("masuk", clean(admin), request, detail="lewat Admin PIN")
     return {"token": new_session(admin["id"]), "member": {k: admin[k] for k in ("id", "name", "role", "isAdmin")}}
 
 
 @app.post("/api/auth/logout")
 def logout(request: Request):
     token = request.headers.get("authorization", "").replace("Bearer", "").strip()
+    sess = get_db().sessions.find_one({"token": token}) if token else None
+    m = get_db().members.find_one({"id": sess["memberId"]}) if sess else None
+    if m:
+        crk.record_sync("keluar", clean(m), request)
     get_db().sessions.delete_one({"token": token})
     return {"ok": True}
 

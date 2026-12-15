@@ -157,6 +157,7 @@ function Shell() {
           </div>
           <div className="flex flex-col items-end gap-0.5">
             <div className="flex items-center gap-1.5">
+              <span id="crk-bell-slot" className="contents" />
               {isHead && <a href="#/direksi" className={`rounded-full border border-bata px-2.5 py-1 text-[11px] font-bold sm:hidden ${page === 'direksi' ? 'bg-bata text-cream' : 'text-bata'}`}>Direksi</a>}
               <a href={`/laporan?t=${state.settings.shareToken}`} target="_blank" rel="noreferrer" className="rounded-full border border-bata px-2.5 py-1 text-[11px] font-bold text-bata sm:hidden">Laporan ↗</a>
               <UserMenu me={state.me} onLogout={logout} />
