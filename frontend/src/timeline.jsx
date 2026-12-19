@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { BULAN, ROMAN, STAGE_NAMES, STAGE, Pill, fmtTgl } from './ui.jsx'
 
 const DAY = 864e5
@@ -67,133 +67,232 @@ export function monthSummary(projects, month, today) {
   return txt
 }
 
+const diff = (a, b) => Math.round((pd(a) - pd(b)) / DAY)
+
+/** Where a project stands against its own plan, in plain words. */
+export function planStatus(p, today) {
+  if (p.status === 'done') return { key: 'done', label: 'Sudah launch', color: '#2F6B4A', late: 0 }
+  const s = p.stages[p.currentStage - 1]
+  if (!s || !s.plannedEnd) return { key: 'none', label: 'Belum dijadwalkan', color: '#8A8378', late: 0 }
+  const late = s.state !== 'done' && today > s.plannedEnd ? diff(today, s.plannedEnd) : 0
+  if (late > 0) return { key: 'late', label: `Telat ${late} hari`, color: '#B42F27', late }
+  if (s.state === 'not_started') return { key: 'wait', label: 'Belum mulai', color: '#8A8378', late: 0 }
+  return { key: 'ok', label: 'Sesuai jadwal', color: '#2F6B4A', late: 0 }
+}
+
+/** One line per project for the month, plus the dates Direksi cares about. */
+function buildBoard(projects, month, today) {
+  const [y, m] = month.split('-').map(Number)
+  const start = new Date(y, m - 1, 1), days = new Date(y, m, 0).getDate()
+  const s0 = iso(start), e0 = iso(new Date(y, m, 0))
+  const hit = (a, b) => a && b && a <= e0 && b >= s0
+  const col = (d) => Math.max(0, Math.min(days, diff(d, s0)))
+  const rows = [], direksi = [], tim = []
+  const when = (date, done) => {
+    if (done) return { t: 'Selesai', c: '#2F6B4A' }
+    const d = diff(date, today)
+    if (d < 0) return { t: `Terlambat ${-d} hari`, c: '#B42F27' }
+    if (d === 0) return { t: 'Hari ini', c: '#B8741A' }
+    return { t: `${d} hari lagi`, c: '#8A8378' }
+  }
+  for (const p of projects) {
+    if (p.status === 'dropped') continue
+    const segs = []
+    p.stages.forEach((s, i) => {
+      if (s.state === 'skipped') return
+      const n = i + 1, nama = STAGE[i].santai
+      const cur = p.status !== 'done' && p.currentStage === n && s.state === 'in_progress'
+      if (hit(s.plannedStart, s.plannedEnd)) {
+        segs.push({ n, nama, a: col(s.plannedStart), b: Math.min(days, col(s.plannedEnd) + 1), kind: s.state === 'done' ? 'done' : cur ? 'cur' : 'plan',
+          cutL: s.plannedStart < s0, cutR: s.plannedEnd > e0, tip: `${STAGE_NAMES[i]}: ${fmtTgl(s.plannedStart)} – ${fmtTgl(s.plannedEnd)}${s.notes ? ' · ' + s.notes : ''}` })
+      } else if (cur && s.actualStart && s.actualStart <= e0 && today >= s0 && !(s.plannedEnd && s.plannedEnd < s0)) {
+        // being worked on this month although the plan puts it in another month
+        segs.push({ n, nama, a: col(s.actualStart), b: Math.min(days, col(today < e0 ? today : e0) + 1), kind: 'cur', early: true, cutL: s.actualStart < s0,
+          tip: `${STAGE_NAMES[i]}: mulai ${fmtTgl(s.actualStart)}${s.plannedStart ? `, rencananya ${fmtTgl(s.plannedStart)}` : ''}` })
+      }
+      const inM = (d) => d && d >= s0 && d <= e0
+      if (n === 4 || n === 6) {
+        if (inM(s.plannedStart)) direksi.push({ date: s.plannedStart, p, n, title: `Mulai ${nama} bersama Direksi`, note: s.notes, st: when(s.plannedStart, !!s.actualStart) })
+        if (inM(s.plannedEnd)) direksi.push({ date: s.plannedEnd, p, n, gate: true, title: `Keputusan: lanjut atau stop (setelah ${nama})`, note: '', st: when(s.plannedEnd, s.state === 'done') })
+      } else if (n < 7 && inM(s.plannedEnd)) tim.push({ date: s.plannedEnd, p, n, title: `Target selesai ${nama}`, note: s.notes, st: when(s.plannedEnd, s.state === 'done') })
+    })
+    const launch = p.targetLaunch && p.targetLaunch >= s0 && p.targetLaunch <= e0 ? col(p.targetLaunch) : null
+    if (launch !== null) direksi.push({ date: p.targetLaunch, p, n: 8, launch: true, title: 'Target launch', note: '', st: when(p.targetLaunch, p.status === 'done') })
+    const st = planStatus(p, today)
+    const cs = p.stages[p.currentStage - 1]
+    // overdue stretch: from the day after the current step should have ended, up to today
+    let over = null
+    if (st.late && cs.plannedEnd < e0 && today >= s0) {
+      const a = cs.plannedEnd < s0 ? 0 : col(cs.plannedEnd) + 1, b = Math.min(days, col(today < e0 ? today : e0) + 1)
+      if (b > a) over = { a, b }
+    }
+    if (segs.length || launch !== null || over) rows.push({ p, segs, launch, st, over })
+  }
+  const group = (list) => {
+    list.sort((a, b) => a.date.localeCompare(b.date) || a.n - b.n)
+    const out = []
+    for (const a of list) {
+      const prev = out.find((x) => x.date === a.date && x.title === a.title && x.st.t === a.st.t)
+      if (prev) prev.items.push(a); else out.push({ ...a, items: [a] })
+    }
+    return out
+  }
+  return { rows, direksi: group(direksi), tim: group(tim), days, s0, e0, y, m, col,
+    counts: { proyek: rows.length, telat: rows.filter((r) => r.st.late).length, keputusan: direksi.filter((a) => a.gate).length, launch: direksi.filter((a) => a.launch).length } }
+}
+
+const SEG = {
+  done: 'bg-[#DCEBE1] text-hijau',
+  cur: 'bg-bata text-cream',
+  plan: 'bg-white text-char/75 ring-1 ring-inset ring-line',
+}
+
+function AgendaList({ title, sub, list, today, empty }) {
+  return (
+    <div className="agenda-block">
+      <div className="mb-2"><span className="text-[16px] font-extrabold text-bata">{title}</span>{sub && <span className="ml-2 text-xs text-char/60">{sub}</span>}</div>
+      {list.length ? (
+        <div className="card divide-y divide-line">
+          {list.map((a, i) => (
+            <div key={i} className="agenda-row flex gap-3 px-3 py-2.5">
+              <div className="w-11 shrink-0 text-center">
+                <div className="text-[20px] font-extrabold leading-none text-bata">{Number(a.date.slice(8, 10))}</div>
+                <div className="mt-0.5 text-[10.5px] text-char/60">{HARI[pd(a.date).getDay()]}</div>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="text-[14px] font-bold leading-snug">{a.title}</span>
+                  <Pill color={a.st.c}>{a.st.t}</Pill>
+                </div>
+                {a.items.map((it, j) => <div key={j} className="mt-0.5 text-[12.5px] leading-snug text-char/70"><b className="font-semibold text-char/90">{it.p.nama}</b>{it.note ? ` · ${it.note}` : ''}</div>)}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : <div className="card p-3 text-sm text-char/60">{empty}</div>}
+    </div>
+  )
+}
+
 export function TimelineMonth({ projects, categories, today, month, setMonth, onEdit, present }) {
   const [cat, setCat] = useState('')
   const filtered = useMemo(() => projects.filter((p) => !cat || p.category === cat), [projects, cat])
-  const { rows, agenda, start, days, s0, e0 } = useMemo(() => buildMonth(filtered, month, today), [filtered, month, today])
-  const [y, m] = month.split('-').map(Number)
+  const B = useMemo(() => buildBoard(filtered, month, today), [filtered, month, today])
+  const { rows, days, s0, e0, y, m, col, counts } = B
   const shift = (d) => { const t = new Date(y, m - 1 + d, 1); setMonth(`${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`) }
-  const col = (s) => Math.max(0, Math.min(days, (pd(s) - start) / DAY))  // 0..days
+  const pct = (x) => `${(x / days) * 100}%`
+  // measured width of the day track, so labels are only drawn where they fit
+  const ref = useRef(null)
+  const [tw, setTw] = useState(700)
+  useEffect(() => {
+    const f = () => { if (ref.current) setTw(ref.current.getBoundingClientRect().width) }
+    f(); window.addEventListener('resize', f)
+    const mq = window.matchMedia?.('print'); mq?.addEventListener?.('change', f)
+    return () => { window.removeEventListener('resize', f); mq?.removeEventListener?.('change', f) }
+  }, [rows.length])
+  const dw = tw / days
   const todayIn = today >= s0 && today <= e0
-  const LW = present ? 230 : 170
-  const W = present ? 38 : 26
+  const tx = todayIn ? col(today) + 0.5 : null
   const dayList = Array.from({ length: days }, (_, i) => new Date(y, m - 1, i + 1))
-  const summary = monthSummary(filtered, month, today)
+  const showDay = (d) => dw >= 17 || d.getDate() === 1 || d.getDate() % 5 === 0
+  const stats = [[counts.proyek, 'proyek dikerjakan', '#212121'], [counts.telat, 'telat dari rencana', counts.telat ? '#B42F27' : '#2F6B4A'],
+    [counts.keputusan, 'keputusan Direksi', '#B8741A'], [counts.launch, 'target launch', '#2F6B4A']]
 
   return (
     <div className={present ? 'tl-present' : ''}>
       <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
         <button className="btn-o h-10 min-h-0 w-10 px-0" onClick={() => shift(-1)} aria-label="Bulan sebelumnya">‹</button>
-        <div className="min-w-[150px] text-center text-[17px] font-extrabold text-bata">{BULAN[m - 1]} {y}</div>
+        <div className="min-w-[120px] text-center text-[17px] font-extrabold text-bata">{BULAN[m - 1]} {y}</div>
         <button className="btn-o h-10 min-h-0 w-10 px-0" onClick={() => shift(1)} aria-label="Bulan berikutnya">›</button>
-        <select className="inp ml-auto w-auto py-2" value={cat} onChange={(e) => setCat(e.target.value)}>
+        <select className="inp ml-auto w-auto py-2" value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Kategori">
           <option value="">Semua kategori</option>
           {Object.entries(categories).map(([k, c]) => <option key={k} value={k}>{c.label}</option>)}
         </select>
       </div>
-      <div className="mb-3 border-t-2 border-bata pt-2 text-[14px] font-semibold leading-snug"><span className="mr-1 text-bata">→</span>{summary}</div>
+      <div className="mb-2 hidden text-[20px] font-extrabold text-bata print:block">Jadwal PID · {BULAN[m - 1]} {y}</div>
+
+      <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {stats.map(([n, l, c]) => (
+          <div key={l} className="card px-3 py-2">
+            <div className="text-[24px] font-extrabold leading-none" style={{ color: c }}>{n}</div>
+            <div className="mt-1 text-[12px] leading-tight text-char/70">{l}</div>
+          </div>
+        ))}
+      </div>
 
       <div className="card overflow-hidden">
-        <div className="no-scrollbar overflow-x-auto">
-          <div style={{ width: LW + days * W }}>
-            {/* header */}
-            <div className="flex border-b border-line bg-bata text-cream">
-              <div className="sticky left-0 z-20 shrink-0 bg-bata px-2 py-1.5 text-[11px] font-bold" style={{ width: LW }}>Proyek / langkah</div>
-              {dayList.map((d) => {
-                const we = d.getDay() === 0 || d.getDay() === 6
-                const isT = iso(d) === today
-                return <div key={d.getDate()} className={`shrink-0 py-1 text-center leading-tight ${we ? 'bg-black/10' : ''} ${isT ? 'bg-cream text-bata' : ''}`} style={{ width: W }}>
-                  <div className="text-[9px] opacity-80">{HARI[d.getDay()]}</div><div className="text-[11px] font-bold">{d.getDate()}</div></div>
-              })}
-            </div>
-            {/* rows */}
-            {rows.length === 0 && <div className="p-4 text-sm text-char/60">Tidak ada langkah yang dijadwalkan bulan ini </div>}
-            {rows.map(({ p, stages }) => (
-              <div key={p.id} className="border-b border-line last:border-0">
-                <div className="flex bg-tint2/60">
-                  <div className="sticky left-0 z-10 shrink-0 bg-[#F3E6DF] px-2 py-1.5" style={{ width: LW }}>
-                    <div className={`truncate font-bold ${present ? 'text-[14px]' : 'text-[12px]'}`}>{p.nama}</div>
-                    <div className="truncate text-[10px] text-char/60">{p.kode} · {categories[p.category].label}{p.targetLaunch ? ` · launch ${fmtTgl(p.targetLaunch)}` : ''}</div>
-                  </div>
-                  <div className="relative flex-1">
-                    {p.targetLaunch && p.targetLaunch >= s0 && p.targetLaunch <= e0 && (
-                      <div className="absolute top-1 text-[13px]" style={{ left: col(p.targetLaunch) * W + W / 2 - 7 }} title="Target launch"></div>)}
-                  </div>
-                </div>
-                {stages.map((s) => {
-                  const pS = s.plannedStart && col(s.plannedStart), pE = s.plannedEnd && Math.min(days, col(s.plannedEnd) + 1)
-                  const cont = s.plannedEnd && s.plannedEnd > e0
-                  const aS = s.actualStart && col(s.actualStart)
-                  const aE = s.actualStart && Math.min(days, s.actualEnd ? col(s.actualEnd) + 1 : (todayIn ? col(today) + 1 : (today > e0 ? days : 0)))
-                  const late = s.plannedEnd && ((s.actualEnd && s.actualEnd > s.plannedEnd) || (!s.actualEnd && s.state === 'in_progress' && today > s.plannedEnd))
-                  const gate = GATE[s.n]
-                  return (
-                    <div key={s.n} className="flex">
-                      <button className="sticky left-0 z-10 shrink-0 border-r border-line bg-card px-2 py-1 text-left" style={{ width: LW }}
-                        onClick={() => onEdit?.(p, s.n)} disabled={!onEdit}>
-                        <span className="mr-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/[0.07] text-[9px] font-bold text-char/60">{s.n}</span>
-                        <span className={`ml-1 font-semibold ${present ? 'text-[12.5px]' : 'text-[11px]'}`}>{STAGE[s.n - 1].santai}</span>
-                        {s.state === 'done' && <span className="ml-1 text-[10px] font-bold text-hijau">✓</span>}
-                        {s.state === 'in_progress' && <span className={`ml-1 text-[10px] font-bold ${late ? 'text-bata' : 'text-amber'}`}>●</span>}
-                      </button>
-                      <div className="relative" style={{ width: days * W, height: present ? 34 : 30 }} onClick={() => onEdit?.(p, s.n)}>
-                        {dayList.map((d, i) => (d.getDay() === 0 || d.getDay() === 6) && <div key={i} className="absolute inset-y-0 bg-black/[0.03]" style={{ left: i * W, width: W }} />)}
-                        {s.plannedStart && s.plannedEnd && pE > pS && (
-                          <div className={`absolute top-1 flex items-center overflow-hidden rounded px-1 text-[10px] font-semibold ${gate ? 'bg-tint text-bata' : 'bg-tint/80 text-char'} ${onEdit ? 'cursor-pointer' : ''}`}
-                            style={{ left: pS * W + 1, width: Math.max(W - 2, (pE - pS) * W - 2), height: present ? 16 : 14 }}
-                            title={`${STAGE_NAMES[s.n - 1]}: ${fmtTgl(s.plannedStart)} – ${fmtTgl(s.plannedEnd)}${s.notes ? ' · ' + s.notes : ''}`}>
-                            <span className="truncate">{fmtTgl(s.plannedStart, true)}–{fmtTgl(s.plannedEnd, true)}{s.notes ? ` · ${s.notes}` : ''}</span>{cont && <span className="ml-auto pl-1">›</span>}
-                          </div>
-                        )}
-                        {gate && s.plannedEnd && s.plannedEnd >= s0 && s.plannedEnd <= e0 && (
-                          <div className="absolute top-0.5 h-3.5 w-3.5 rotate-45 border-2 border-bata bg-cream" style={{ left: col(s.plannedEnd) * W + W / 2 - 7 }} title={gate} />
-                        )}
-                        {s.actualStart && aE > aS && (
-                          <div className={`absolute rounded ${late ? 'bg-bata' : 'bg-hijau'}`} style={{ left: aS * W + 1, width: Math.max(4, (aE - aS) * W - 2), bottom: 4, height: 5 }} title="Aktual" />
-                        )}
-                        {todayIn && <div className="absolute inset-y-0 w-[2px] bg-bata" style={{ left: col(today) * W + W / 2 }} />}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            ))}
+        {/* day header */}
+        <div className="border-b border-line bg-bata text-cream md:grid md:grid-cols-[minmax(220px,270px)_1fr]">
+          <div className="hidden px-3 py-2 text-[12px] font-bold md:block">Proyek</div>
+          <div ref={ref} className="relative h-8">
+            {dayList.map((d, i) => {
+              const we = d.getDay() === 0 || d.getDay() === 6
+              return <div key={i} className={`absolute inset-y-0 flex items-center justify-center text-[11px] font-semibold ${we ? 'bg-black/15' : ''}`} style={{ left: pct(i), width: pct(1) }}>
+                {showDay(d) && iso(d) !== today ? d.getDate() : ''}</div>
+            })}
+            {tx !== null && <div className="absolute inset-y-1 z-10 flex -translate-x-1/2 items-center whitespace-nowrap rounded bg-cream px-1.5 text-[10.5px] font-extrabold text-bata" style={{ left: pct(tx) }}>Hari ini · {Number(today.slice(8))}</div>}
           </div>
         </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-line px-3 py-2 text-[10.5px] text-char/70">
-          <span className="flex items-center gap-1"><i className="inline-block h-2.5 w-5 rounded bg-tint" />Rencana</span>
-          <span className="flex items-center gap-1"><i className="inline-block h-1.5 w-5 rounded bg-hijau" />Aktual</span>
-          <span className="flex items-center gap-1"><i className="inline-block h-1.5 w-5 rounded bg-bata" />Lewat jadwal</span>
-          <span className="flex items-center gap-1"><i className="inline-block h-2.5 w-2.5 rotate-45 border-2 border-bata" />Titik keputusan</span>
-          <span>Target launch</span>
-          <span className="flex items-center gap-1"><i className="inline-block h-3 w-[2px] bg-bata" />Hari ini</span>
+        {rows.length === 0 && <div className="p-4 text-sm text-char/60">Tidak ada langkah yang dijadwalkan bulan ini.</div>}
+        {rows.map(({ p, segs, launch, st, over }) => (
+          <div key={p.id} className="tl-row border-b border-line last:border-0 md:grid md:grid-cols-[minmax(220px,270px)_1fr]">
+            <div className="px-3 pb-1 pt-2.5 md:border-r md:border-line md:py-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <button className={`min-w-0 text-left font-bold leading-snug ${present ? 'text-[15px]' : 'text-[14px]'}`} disabled={!onEdit} onClick={() => onEdit?.(p, p.currentStage)}>{p.nama}</button>
+                <span className="shrink-0"><Pill color={st.color}>{st.label}</Pill></span>
+              </div>
+              <div className="mt-0.5 text-[11.5px] leading-snug text-char/65">{categories[p.category].label} · {p.targetLaunch ? `launch ${fmtTgl(p.targetLaunch)}` : 'launch belum ditentukan'}</div>
+              {p.status !== 'done' && <div className="text-[11.5px] leading-snug text-char/65">Sekarang: <b className="font-semibold text-char/90">langkah {p.currentStage} · {STAGE[p.currentStage - 1].santai}</b></div>}
+              {onEdit && <div className="mt-1 flex flex-wrap items-center gap-1 print:hidden">
+                <span className="text-[10.5px] text-char/55">Atur jadwal:</span>
+                {p.stages.map((s, i) => s.state !== 'skipped' && <button key={i} onClick={() => onEdit(p, i + 1)} title={STAGE[i].santai}
+                  className={`h-6 w-6 rounded-full text-[11px] font-bold ${s.plannedStart ? 'bg-tint2 text-bata' : 'border border-dashed border-bata text-bata'}`}>{i + 1}</button>)}
+              </div>}
+            </div>
+            <div className="relative h-[62px] md:h-auto md:min-h-[62px]">
+              {dayList.map((d, i) => (d.getDay() === 0 || d.getDay() === 6) && <div key={i} className="absolute inset-y-0 bg-black/[0.035]" style={{ left: pct(i), width: pct(1) }} />)}
+              {segs.map((g) => {
+                const wpx = (g.b - g.a) * dw
+                const label = wpx > 84 ? `${g.n} · ${g.nama}` : wpx > 22 ? `${g.n}` : ''
+                return (
+                  <div key={g.n} title={g.tip} onClick={() => onEdit?.(p, g.n)}
+                    className={`absolute top-2 flex h-[26px] items-center overflow-hidden px-1.5 text-[11.5px] font-bold ${SEG[g.kind]} ${g.early ? 'opacity-80' : ''} ${onEdit ? 'cursor-pointer' : ''} ${g.cutL ? 'rounded-l-none' : 'rounded-l-md'} ${g.cutR ? 'rounded-r-none' : 'rounded-r-md'}`}
+                    style={{ left: `calc(${pct(g.a)} + 1px)`, width: `calc(${pct(g.b - g.a)} - 2px)` }}>
+                    <span className="truncate">{g.kind === 'done' && wpx > 40 ? '✓ ' : ''}{label}</span>
+                  </div>
+                )
+              })}
+              {segs.filter((g) => g.kind === 'cur' && (g.b - g.a) * dw <= 84).map((g) => {
+                // too narrow for its own name: write it beside the block
+                const right = g.b < days * 0.6
+                return <div key={`l${g.n}`} className="absolute top-2 flex h-[26px] items-center whitespace-nowrap text-[11.5px] font-bold text-bata"
+                  style={right ? { left: `calc(${pct(g.b)} + 5px)` } : { right: `calc(${pct(days - g.a)} + 5px)` }}>{g.nama}{g.early ? ' · mulai lebih awal' : ''}</div>
+              })}
+              {over && (
+                <div className="tl-over absolute top-[38px] flex h-[16px] items-center overflow-hidden rounded px-1.5 text-[10.5px] font-bold text-bata"
+                  style={{ left: `calc(${pct(over.a)} + 1px)`, width: `calc(${pct(over.b - over.a)} - 2px)` }}>
+                  <span className="truncate">{(over.b - over.a) * dw > 150 ? `${STAGE[p.currentStage - 1].santai} belum selesai · ${st.label.toLowerCase()}` : (over.b - over.a) * dw > 70 ? st.label : ''}</span>
+                </div>
+              )}
+              {launch !== null && <div className="absolute top-2 z-10 flex h-[26px] -translate-x-1/2 items-center rounded-md bg-hijau px-1.5 text-[10.5px] font-extrabold tracking-wide text-white" style={{ left: pct(launch + 0.5) }} title={`Target launch ${fmtTgl(p.targetLaunch)}`}>LAUNCH</div>}
+              {tx !== null && <div className="absolute inset-y-0 z-10 w-[2px] bg-bata" style={{ left: pct(tx) }} />}
+            </div>
+          </div>
+        ))}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-3 py-2 text-[11.5px] text-char/75">
+          <span className="font-semibold text-char/60">Cara baca:</span>
+          <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-6 rounded bg-white ring-1 ring-inset ring-line" />Rencana</span>
+          <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-6 rounded bg-bata" />Sedang dikerjakan</span>
+          <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-6 rounded bg-[#DCEBE1]" />Selesai</span>
+          <span className="flex items-center gap-1.5"><i className="tl-over inline-block h-3 w-6 rounded" />Terlambat</span>
+          <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-[2px] bg-bata" />Hari ini</span>
+          <span>Angka = urutan langkah (1 Cari Ide … 7 Siap Jual)</span>
         </div>
       </div>
 
-      <div className="mt-5">
-        <div className="mb-2 text-[17px] text-bata"><b className="font-extrabold">Agenda</b> {BULAN[m - 1]} {y}</div>
-        {agenda.length ? (
-          <div className="card agenda-card divide-y divide-line">
-            {agenda.map((a, i) => (
-              <div key={i} className="agenda-row flex gap-3 px-3 py-2">
-                <div className={`w-14 shrink-0 text-center ${a.date < today ? 'opacity-60' : ''}`}>
-                  <div className="text-[18px] font-extrabold leading-none text-bata">{Number(a.date.slice(8, 10))}</div>
-                  <div className="text-[10px] text-char/60">{HARI[pd(a.date).getDay()]}</div>
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className={`${present ? 'text-[14px]' : 'text-[13px]'} font-semibold`}>
-                    {(a.kind === 'gate' || a.kind === 'gatestart') && <span className="mr-1 text-bata">◆</span>}{a.text}</div>
-                  {a.items.map((it, j) => <div key={j} className="text-[11.5px] text-char/65">{it.p.nama} · {it.p.kode}{it.note ? ` · ${it.note}` : ''}</div>)}
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-1">
-                  {a.status === 'done' && <Pill color="#2F6B4A">{a.kind === 'mulai' || a.kind === 'gatestart' ? '✓ Sudah mulai' : '✓ Selesai'}</Pill>}
-                  {a.status === 'late' && <Pill color="#B42F27">Terlambat</Pill>}
-                  {(a.kind === 'gate' || a.kind === 'gatestart') && a.status !== 'done' && <Pill color="#B8741A">Direksi / PID Head</Pill>}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : <div className="card p-3 text-sm text-char/60">Tidak ada tanggal penting di bulan ini.</div>}
+      <div className="mt-5 grid gap-5 lg:grid-cols-2">
+        <AgendaList title="Agenda Direksi & PID Head" sub={`${BULAN[m - 1]} ${y}`} list={B.direksi} today={today} empty="Tidak ada tes, keputusan, atau launch bulan ini." />
+        <AgendaList title="Target tim PID" sub="tenggat tiap langkah" list={B.tim} today={today} empty="Tidak ada tenggat langkah bulan ini." />
       </div>
     </div>
   )

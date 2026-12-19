@@ -34,7 +34,7 @@ export default function Timeline({ state, reload, present }) {
       </div>
       <TimelineMonth projects={state.projects} categories={state.constants.categories} today={state.serverToday} month={month} setMonth={setMonth}
         onEdit={present ? null : open} present={present} />
-      {!present && editor && <p className="mt-3 text-[11px] text-char/60 print:hidden">Ketuk nama langkah atau bar untuk mengisi / mengubah jadwal.</p>}
+      {!present && editor && <p className="mt-3 text-[11px] text-char/60 print:hidden">Ketuk angka langkah atau kotak di jadwal untuk mengisi atau mengubah tanggalnya.</p>}
       <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit ? `${edit.p.nama} · ${STAGE[edit.n - 1].santai}` : ''}
         footer={<div className="grid grid-cols-2 gap-2"><button className="btn-o" onClick={() => go(`#/proyek/${edit.p.id}`)}>Buka proyek</button><button className="btn-p" onClick={save}>Simpan</button></div>}>
         {edit && <>

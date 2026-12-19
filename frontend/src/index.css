@@ -22,10 +22,8 @@ input, select, textarea { font-size: 16px; }
   html, body { background: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .no-scrollbar { overflow: visible !important; }
   .card { break-inside: avoid; }
-  .tl-present .card:first-of-type, .tl-present > .card { zoom: 0.74; }
-  .tl-present .mt-5 { break-before: page; }
-  .card.agenda-card { break-inside: auto; }
-  .agenda-row { break-inside: avoid; }
+  .tl-row, .agenda-row { break-inside: avoid; }
+  .agenda-block .card { break-inside: auto; }
 }
 
 /* ---------- motion ---------- */
@@ -47,3 +45,6 @@ input, select, textarea { font-size: 16px; }
 @media (prefers-reduced-motion: reduce) {
   .anim-in, .sheet-up, .fade-bg, .pulse-ring, .step-fill, .toast-in, .page-in, .skeleton { animation: none !important; }
 }
+
+/* overdue stretch on the monthly schedule */
+.tl-over { background: repeating-linear-gradient(135deg, #F1DCD3 0 6px, #E9C4B9 6px 12px); box-shadow: inset 0 0 0 1px #D99A8C; }
