@@ -1,4 +1,5 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { pushState } from '../push.js'
 import { go } from '../App.jsx'
 import { Takeaway, Tiles, LaunchCalendar, PipelineByCategory, Funnel, SlaCompliance, LaunchScorecard } from '../overview.jsx'
 import { Section, useToast, greeting, STAGE, CAT } from '../ui.jsx'
@@ -46,6 +47,8 @@ export default function Beranda({ state, reload }) {
   const c = state.constants
   const editor = ['pid_head', 'pid_supervisor'].includes(state.me.role) || state.me.isAdmin
   const items = todayItems(state)
+  const [askPush, setAskPush] = useState(false)
+  useEffect(() => { if (state.me.role === 'pid_head' || state.me.isAdmin) pushState().then((s) => setAskPush(s === 'off')).catch(() => {}) }, [])
   const firstName = state.me.name.split(' ')[0]
   const onTile = (k, id) => {
     if (k === 'keputusan') go('#/keputusan')
@@ -64,6 +67,10 @@ export default function Beranda({ state, reload }) {
         <div className="text-[13px] text-char/55">{greeting()},</div>
         <h1 className="text-[26px] font-extrabold leading-tight">{firstName} </h1>
       </div>
+      {askPush && <button onClick={() => go('#/saya')} className="anim-in mb-3 flex w-full items-center justify-between gap-3 rounded-2xl border border-bata bg-tint2 px-4 py-3 text-left">
+        <span><span className="block text-[14px] font-bold">Aktifkan notifikasi di HP ini</span><span className="block text-[12px] text-char/70">Supaya Anda langsung tahu saat ada yang butuh persetujuan</span></span>
+        <span className="shrink-0 text-sm font-bold text-bata">Aktifkan</span>
+      </button>}
       <Takeaway text={state.summary.takeaway} />
 
       <Section title="Perlu diperhatikan" sub={items.length ? 'Ketuk untuk membuka' : undefined}>

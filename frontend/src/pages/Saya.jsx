@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { pushState, pushOn, pushOff } from '../push.js'
 import { api, download } from '../api.js'
 import { go } from '../App.jsx'
 import { Empty, Field, Pill, Section, Sheet, StatusPill, Title, useToast, fmtTgl, fmtWhen, ROMAN, slaText, STAGE } from '../ui.jsx'
@@ -31,6 +32,7 @@ export default function Saya({ state, reload, onLogout }) {
         )) : <Empty>Tidak ada tugas saat ini. Santai dulu!</Empty>}
       </Section>
       <ReportLink token={state.settings.shareToken} />
+      <PushCard me={me} />
       <Profile me={me} />
       {head && <Admin state={state} reload={reload} />}
       <button className="btn-o mb-10 w-full" onClick={onLogout}>Logout</button>
@@ -46,6 +48,36 @@ function ReportLink({ token }) {
       <div className="card grid grid-cols-2 gap-2 p-3">
         <a className="btn-p text-xs" href={link} target="_blank" rel="noreferrer">Buka Reporting</a>
         <button className="btn-o text-xs" onClick={() => navigator.clipboard.writeText(link).then(() => toast('Link tersalin')).catch(() => toast('Copy gagal', 'err'))}>Copy link</button>
+      </div>
+    </Section>
+  )
+}
+
+function PushCard({ me }) {
+  const toast = useToast()
+  const [st, setSt] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { pushState().then(setSt).catch(() => setSt('unsupported')) }, [])
+  const head = me.role === 'pid_head' || me.isAdmin
+  const run = async (fn, msg) => { setBusy(true); try { await fn(); toast(msg); setSt(await pushState()) } catch (e) { toast(e.message, 'err') } finally { setBusy(false) } }
+  const ios = /iPhone|iPad/.test(navigator.userAgent)
+  return (
+    <Section title="Notifikasi di HP ini" sub={head ? 'Muncul saat ada yang butuh persetujuan Anda' : 'Muncul saat PID Head memberi keputusan untuk proyek Anda'}>
+      <div className="card p-3">
+        {st === 'on' && <>
+          <div className="mb-2 text-sm"><b className="text-hijau">Aktif</b> di perangkat ini.</div>
+          <div className="grid grid-cols-2 gap-2">
+            <button className="btn-o text-xs" disabled={busy} onClick={() => run(() => api('/api/push/test', { method: 'POST' }), 'Tes terkirim, cek notifikasi HP')}>Kirim tes</button>
+            <button className="btn-g border border-line text-xs" disabled={busy} onClick={() => run(pushOff, 'Notifikasi dimatikan di perangkat ini')}>Matikan</button>
+          </div>
+        </>}
+        {st === 'off' && <>
+          <div className="mb-2 text-sm">{head ? 'Dapatkan notifikasi saat ada permintaan keputusan, pendaftar baru, atau permintaan reset PIN.' : 'Dapatkan notifikasi saat keputusan untuk proyek Anda keluar.'}</div>
+          <button className="btn-p w-full" disabled={busy} onClick={() => run(pushOn, 'Notifikasi aktif di perangkat ini')}>{busy ? 'Sebentar…' : 'Aktifkan notifikasi'}</button>
+          <div className="mt-2 text-xs text-char/60">Perlu diaktifkan sekali di tiap HP atau laptop yang Anda pakai.</div>
+        </>}
+        {st === 'blocked' && <div className="text-sm">Notifikasi untuk situs ini <b className="text-bata">diblokir</b> di browser. Buka pengaturan situs (ikon gembok di samping alamat) lalu izinkan Notifikasi, kemudian muat ulang halaman.</div>}
+        {st === 'unsupported' && <div className="text-sm">{ios ? 'Di iPhone, pasang dulu aplikasinya: tombol Bagikan → "Tambahkan ke Layar Utama", lalu buka dari ikon itu dan aktifkan notifikasi di sini.' : 'Browser ini belum mendukung notifikasi. Gunakan Chrome.'}</div>}
       </div>
     </Section>
   )

@@ -427,3 +427,32 @@ def test_whatsapp_off_uses_email(c, monkeypatch):
     assert called == []
     # role list no longer names who holds a seat
     assert "holder" not in c.get("/api/auth/roles").json()["roles"]["pid_head"]
+
+
+def test_push_notifications(c, monkeypatch):
+    from app import push as PUSH
+    sent = []
+    monkeypatch.setattr(PUSH, "_send", lambda sub, payload, key: sent.append((sub["endpoint"], json.loads(payload))))
+    monkeypatch.setenv("WA_SYNC", "1")
+    th = c.post("/api/auth/admin-login", json={"pin": "1234"}).json()["token"]
+    info = c.get("/api/push", headers=H(th)).json()
+    assert len(info["publicKey"]) > 80 and c.get("/api/push", headers=H(th)).json()["publicKey"] == info["publicKey"]
+    assert c.get("/api/push").status_code == 401
+    assert c.post("/api/push/subscribe", headers=H(th), json={"subscription": {"endpoint": "http://x"}}).status_code == 400
+    sub = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc", "keys": {"p256dh": "k", "auth": "a"}}
+    assert c.post("/api/push/subscribe", headers=H(th), json={"subscription": sub}).json()["devices"] == 1
+    assert c.post("/api/push/subscribe", headers=H(th), json={"subscription": sub}).json()["devices"] == 1  # same device once
+    assert c.post("/api/push/test", headers=H(th)).json()["sent"] == 1
+    # a new registration reaches the approver's phone
+    c.put("/api/settings", headers=H(th), json={"registrationMode": "approval", "emailDomain": "citarasakuliner.com"})
+    n = len(sent)
+    r = c.post("/api/auth/register", json={"name": "Push Baru", "email": "pushbaru@citarasakuliner.com", "role": "viewer", "pin": "4444"})
+    assert r.json().get("pending") and len(sent) == n + 1 and "Push Baru" in sent[-1][1]["body"] and sent[-1][1]["url"] == "/#/saya"
+    # a gone device is forgotten
+    class Gone(Exception):
+        response = type("R", (), {"status_code": 410})()
+    def boom(*a):
+        raise Gone()
+    monkeypatch.setattr(PUSH, "_send", boom)
+    assert c.post("/api/push/test", headers=H(th)).status_code == 400
+    assert c.get("/api/push", headers=H(th)).json()["devices"] == 0

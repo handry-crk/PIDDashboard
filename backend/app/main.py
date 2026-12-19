@@ -17,7 +17,7 @@ from .auth import (hash_pin, verify_pin, new_session, current_member, is_head, i
 from .db import get_db, clean, clean_all, ping
 from .seed import seed_whiteboard
 from .survey import router as survey_router, _survey_info
-from . import wa as WA, launchboard as LB, pricing as PR, storage as ST
+from . import wa as WA, launchboard as LB, pricing as PR, storage as ST, push as PUSH
 from fastapi.responses import RedirectResponse
 
 from contextlib import asynccontextmanager
@@ -278,6 +278,8 @@ def register(body: RegisterIn):
          "lockedUntil": None, "createdAt": D.now_utc_iso()}
     db.members.insert_one(m)
     if pending:
+        PUSH.send_async(PUSH.approvers(), "Pendaftar baru menunggu persetujuan",
+                        f"{m['name']} mendaftar sebagai {D.ROLES[m['role']]}. Ketuk untuk setujui atau tolak.", "/#/saya")
         WA.send_async(WA.phones(["pid_head"]) + [x.get("phone") for x in db.members.find({"isAdmin": True, "active": True})],
                       f"*Pendaftar baru PID Dashboard*\n{m['name']} mendaftar sebagai {D.ROLES[m['role']]}.\n"
                       f"Setujui atau tolak di Saya → Pendaftar baru.\n{WA.link()}", "decisionRequest")
@@ -307,6 +309,35 @@ def login(request: Request, body: dict = Body(...)):
     db.members.update_one({"id": m["id"]}, {"$set": {"failedPins": 0, "lockedUntil": None}})
     crk.record_sync("masuk", m, request)
     return {"token": new_session(m["id"]), "member": {k: m[k] for k in ("id", "name", "role", "isAdmin")}}
+
+
+# ---------- Notifikasi ke HP (Web Push) ----------
+@app.get("/api/push")
+def push_info(me=Depends(current_member)):
+    return {"publicKey": PUSH.keys()[0], "devices": PUSH.count(me["id"])}
+
+
+@app.post("/api/push/subscribe")
+def push_subscribe(request: Request, body: dict = Body(...), me=Depends(current_member)):
+    try:
+        PUSH.subscribe(me["id"], body.get("subscription"), request.headers.get("user-agent", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"devices": PUSH.count(me["id"])}
+
+
+@app.post("/api/push/unsubscribe")
+def push_unsubscribe(body: dict = Body(...), me=Depends(current_member)):
+    PUSH.unsubscribe(me["id"], body.get("endpoint") or "")
+    return {"devices": PUSH.count(me["id"])}
+
+
+@app.post("/api/push/test")
+def push_test(me=Depends(current_member)):
+    n = PUSH.send([me["id"]], "Tes notifikasi PID Dashboard", "Notifikasi di perangkat ini sudah aktif.", "/#/saya")
+    if not n:
+        raise HTTPException(400, "Notifikasi belum aktif di perangkat mana pun, atau gagal terkirim. Aktifkan lagi di perangkat ini")
+    return {"sent": n}
 
 
 # ---------- Lupa PIN ----------
@@ -369,6 +400,7 @@ def forgot_pin(body: dict = Body(...)):
                                      "Masuk lewat link darurat (/?darurat) dengan PIN Admin, lalu reset PIN dari menu Anggota tim")
         return {"mode": "code", "message": f"Kode reset dikirim ke {' dan '.join(to)}"}
     db.members.update_one({"id": m["id"]}, {"$set": {"resetRequestedAt": D.now_utc_iso()}})
+    PUSH.send_async(PUSH.approvers(), "Permintaan reset PIN", f"{m['name']} lupa PIN. Ketuk untuk kirim kode.", "/#/saya")
     WA.send_async(WA.phones(["pid_head"]) + [x.get("phone") for x in db.members.find({"isAdmin": True, "active": True})],
                   f"*Permintaan reset PIN*\n{m['name']} lupa PIN.\nBuka Saya → Akses & pendaftaran, lalu tekan *Kirim kode*.\n{WA.link()}",
                   "decisionRequest")
@@ -665,6 +697,9 @@ def request_decision(pid: str, body: dict = Body(default={}), me=Depends(current
     _save_project(p, {"stages": p["stages"]})
     S.log_activity(pid, me, "decision_request", to=cur, note=body.get("note"))
     heads = [m["email"] for m in clean_all(get_db().members.find({"role": "pid_head", "active": True}))]
+    PUSH.send_async(PUSH.approvers(), f"Butuh keputusan: {p['nama']}",
+                    f"{me['name']} minta keputusan lanjut, revisi, atau stop di langkah {D.STAGES[cur - 1]['nama']}."
+                    + (f" Catatan: {body.get('note')}" if body.get("note") else ""), f"/#/proyek/{pid}")
     J.send_email(heads, f"Keputusan dibutuhkan: {p['nama']}",
                  f"{me['name']} meminta keputusan Go / Revisi / Drop untuk {p['nama']} ({p['kode']}) di stage "
                  f"{D.STAGES[cur - 1]['roman']} {D.STAGES[cur - 1]['nama']}.\n{body.get('note') or ''}")
@@ -706,6 +741,8 @@ def decide(pid: str, body: dict = Body(...), me=Depends(current_member)):
     _save_project(p, upd)
     S.log_activity(pid, me, "decision", to=dec, note=body.get("note"))
     label = {"go": "GO", "revisi": "REVISI", "drop": "DROP"}[dec]
+    PUSH.send_async([p.get("picId")], f"Keputusan {'Lanjut' if dec == 'go' else 'Revisi' if dec == 'revisi' else 'Stop'}: {p['nama']}",
+                    f"Oleh {me['name']}." + (f" Catatan: {body.get('note')}" if body.get("note") else ""), f"/#/proyek/{pid}")
     WA.send_async(WA.phones(ids=[p.get("picId")]),
                   f"*Keputusan {label}* (PID)\n{p['nama']} · {p['kode']}\nStage {D.STAGES[cur - 1]['roman']} {D.STAGES[cur - 1]['nama']}\n"
                   f"Oleh {me['name']}" + (f"\nCatatan: {body.get('note')}" if body.get('note') else "") +
