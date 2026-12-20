@@ -383,7 +383,14 @@
   var rsz = null;
   window.addEventListener('resize', function () { clearTimeout(rsz); rsz = setTimeout(function () { if (cfg) ensureBell(); }, 200); });
   window.addEventListener('hashchange', onRoute);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+  var lastFresh = 0;
+  function ping() { if (cfg && !document.hidden) req('POST', '/ping', { page: page() }).catch(function () {}); }
+  // tab kembali aktif → ambil pembaruan lagi (maks. 1×/menit) supaya pop-up pembaruan baru muncul tanpa login ulang
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    var now = Date.now();
+    if (cfg && now - lastFresh > 60000) { lastFresh = now; refresh(true); ping(); } else refresh();
+  });
   document.addEventListener('click', function (e) {
     var lo = e.target && e.target.closest && e.target.closest('button, a, [role="button"], [data-crk-logout]');
     if (cfg && lo && D.logout !== 'server' && (lo.hasAttribute('data-crk-logout') || /^(keluar|logout|log out|sign out)$/i.test((lo.textContent || '').replace(/\s+/g, ' ').replace(/^[^A-Za-z]+/, '').trim()))) {
@@ -398,7 +405,7 @@
     if (!cfg) setTimeout(refresh, 800); // tombol Masuk ditekan → cek lagi
   }, true);
   setInterval(function () { if (!cfg) refresh(); }, 30000);
-  setInterval(function () { if (cfg) refresh(true); }, 5 * 60000);
+  setInterval(function () { if (cfg && !document.hidden) { lastFresh = Date.now(); refresh(true); ping(); } }, 2 * 60000);
   var moQueued = false;
   if (window.MutationObserver && D.mount) new MutationObserver(function () {
     if (moQueued || !cfg || cfg.mode !== 'full' || !bell) return;

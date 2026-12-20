@@ -11,6 +11,7 @@ import Saya from './pages/Saya.jsx'
 import Laporan from './pages/Laporan.jsx'
 import Survey from './pages/Survey.jsx'
 import Timeline from './pages/Timeline.jsx'
+import Aktivitas from './pages/Aktivitas.jsx'
 import Direksi from './pages/Direksi.jsx'
 
 function useHash() {
@@ -30,6 +31,7 @@ const NAV = [
   { key: 'timeline', label: 'Timeline', icon: 'M3 5h18M7 3v4M17 3v4M4 9h16v11H4zM8 13h5M8 17h8', desktopOnly: true },
   { key: 'keputusan', label: 'Keputusan', icon: 'M5 13l4 4L19 7' },
   { key: 'direksi', label: 'Report Direksi', icon: 'M4 5h16v11H4zM9 20h6M12 16v4M8 12v-2M12 12V8M16 12v-3', desktopOnly: true, headOnly: true },
+  { key: 'aktivitas', label: 'Aktivitas Tim', icon: 'M4 19V5M4 19h16M8 15l3-4 3 2 4-6', desktopOnly: true, headOnly: true },
   { key: 'vendor', label: 'Vendor', icon: 'M3 7h18l-2 12H5zM8 7V5a4 4 0 0 1 8 0v2' },
   { key: 'saya', label: 'Saya', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0' },
 ]
@@ -139,6 +141,7 @@ function Shell() {
   if (page === 'proyek' && id) body = <ProjectDetail key={id} id={id} {...ctx} />
   else if (page === 'proyek') body = <Proyek {...ctx} />
   else if (page === 'timeline') body = <Timeline {...ctx} present={present} />
+  else if (page === 'aktivitas') body = <Aktivitas {...ctx} />
   else if (page === 'keputusan') body = <Keputusan {...ctx} />
   else if (page === 'direksi') body = isHead ? <Direksi {...ctx} /> : <div className="card p-5 text-sm">Report Direksi hanya untuk PID Head / Admin.</div>
   else if (page === 'vendor') body = <Vendor {...ctx} />

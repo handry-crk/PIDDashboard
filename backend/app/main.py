@@ -21,6 +21,7 @@ from . import wa as WA, launchboard as LB, pricing as PR, storage as ST, push as
 from fastapi.responses import RedirectResponse
 
 from contextlib import asynccontextmanager
+from datetime import timezone as _tz
 
 logging.basicConfig(level=logging.INFO)
 
@@ -311,6 +312,109 @@ def login(request: Request, body: dict = Body(...)):
     return {"token": new_session(m["id"]), "member": {k: m[k] for k in ("id", "name", "role", "isAdmin")}}
 
 
+# ---------- Riwayat semua perubahan ----------
+SETTING_LABELS = {"slaDays": "batas waktu tiap langkah", "cadence": "jadwal launch per kategori", "launchTargetPerYear": "target launch per tahun",
+                  "screeningCriteria": "kriteria nilai ide", "screeningPassScore": "nilai lolos", "targetFoodCostPct": "target food cost",
+                  "slotStart": "awal slot launch", "digestTime": "jam ringkasan harian", "nudgeTime": "jam pengingat", "weeklyDay": "hari update mingguan",
+                  "weeklyTime": "jam update mingguan", "workDays": "hari kerja", "adminEmail": "email admin", "stalledDays": "batas lama tanpa update",
+                  "registrationMode": "cara pendaftaran", "emailDomain": "domain email wajib", "appName": "nama aplikasi",
+                  "launchWebhookUrl": "sambungan Launch Board", "launchWebhookSecret": "sambungan Launch Board", "launchSheetId": "sambungan Launch Board",
+                  "launchAutoSync": "sinkron otomatis Launch Board", "waEnabled": "WhatsApp", "waToken": "WhatsApp", "waEvents": "WhatsApp", "waGroupId": "WhatsApp"}
+VENDOR_LABELS = {"nama": "nama", "statusVendor": "status", "kategoriBahan": "kategori bahan", "kontakNama": "nama kontak", "kontakHp": "No. HP",
+                 "kota": "kota", "alamat": "alamat", "sertifikatHalal": "sertifikat halal", "halalExpiry": "masa berlaku halal", "rating": "nilai",
+                 "catatan": "catatan", "produkBahan": "daftar bahan", "leadTimeHari": "lama kirim", "moq": "minimal order", "termin": "termin bayar",
+                 "attachments": "lampiran"}
+CHANGE_GROUPS = {"proyek": "Proyek & langkah", "keputusan": "Keputusan", "ide": "Ide, resep & uji", "vendor": "Vendor & harga",
+                 "anggota": "Anggota & akses", "pengaturan": "Pengaturan"}
+CHANGE_ACTIONS = {
+    "create": ("proyek", "Proyek dibuat"), "edit": ("proyek", "Data diubah"), "stage_start": ("proyek", "Langkah dimulai"),
+    "stage_advance": ("proyek", "Lanjut ke langkah berikutnya"), "stage_back": ("proyek", "Mundur satu langkah"), "skip": ("proyek", "Langkah dilewati"),
+    "status_change": ("proyek", "Status proyek diubah"), "reopen": ("proyek", "Proyek dibuka kembali"), "launch": ("proyek", "Launch"),
+    "project_delete": ("proyek", "Proyek dihapus"), "import": ("proyek", "Data diimpor"), "launchboard": ("proyek", "Sinkron Launch Board"),
+    "file": ("proyek", "Lampiran"), "decision_request": ("keputusan", "Minta keputusan"), "decision": ("keputusan", "Keputusan"),
+    "kandidat_add": ("ide", "Ide ditambahkan"), "kandidat_edit": ("ide", "Ide diubah"), "kandidat_delete": ("ide", "Ide dihapus"),
+    "score": ("ide", "Nilai ide"), "bom": ("ide", "Resep dan bahan"), "survey": ("ide", "Survey responden"),
+    "harga_vendor": ("vendor", "Harga bahan diperbarui"), "vendor_add": ("vendor", "Vendor ditambahkan"), "vendor_edit": ("vendor", "Vendor diubah"),
+    "vendor_delete": ("vendor", "Vendor dihapus"), "vendor_price": ("vendor", "Harga vendor dicatat"),
+    "member_add": ("anggota", "Anggota ditambahkan"), "member_edit": ("anggota", "Anggota diubah"), "member_approve": ("anggota", "Pendaftaran disetujui"),
+    "member_reject": ("anggota", "Pendaftaran ditolak"), "member_pin": ("anggota", "Reset PIN"),
+    "settings": ("pengaturan", "Pengaturan diubah"), "reset": ("pengaturan", "Reset data"),
+}
+
+
+def _audit(me, action, note):
+    """Catat perubahan yang tidak menempel pada satu proyek (anggota, pengaturan, vendor)."""
+    try:
+        S.log_activity(None, me, action, note=note)
+    except Exception:
+        logging.getLogger("pid").warning("Gagal mencatat riwayat perubahan", exc_info=True)
+
+
+def _change_text(a):
+    act, frm, to, note = a.get("action"), a.get("from"), a.get("to"), (a.get("note") or "").strip()
+    st = lambda n: S.SANTAI[int(n) - 1] if str(n).isdigit() and 1 <= int(n) <= 7 else str(n or "")
+    if act == "stage_advance":
+        return f"{st(frm)} selesai, lanjut ke {st(to)}" + (f". {note}" if note else "")
+    if act == "stage_back":
+        return f"Kembali dari {st(frm)} ke {st(to)}" + (f". Alasan: {note}" if note else "")
+    if act == "skip":
+        return f"{st(frm)} dilewati" + (f". Alasan: {note}" if note else "")
+    if act == "decision":
+        return {"go": "Lanjut", "revisi": "Revisi", "drop": "Stop"}.get(to, str(to)) + (f". Catatan: {note}" if note else "")
+    if act == "decision_request":
+        return f"Keputusan diminta di langkah {st(to)}" + (f". Catatan: {note}" if note else "")
+    if act == "status_change":
+        lab = {"on_track": "Aman", "at_risk": "Perlu perhatian", "delayed": "Tersendat", "on_hold": "Ditunda", "dropped": "Dihentikan", "done": "Sudah launch"}
+        return f"{lab.get(frm, frm)} → {lab.get(to, to)}" + (f". {note}" if note else "")
+    if act == "launch":
+        return note or "Produk diluncurkan"
+    if isinstance(note, str) and note:
+        return note
+    return ""
+
+
+@app.get("/api/changes")
+def list_changes(frm: str = "", to: str = "", projectId: str = "", by: str = "", group: str = "", limit: int = 300, me=Depends(current_member)):
+    require(is_head(me), "Riwayat perubahan hanya untuk PID Head dan Admin")
+    from datetime import datetime as _dt, timedelta as _td
+    db = get_db()
+    q = {}
+    try:
+        rng = {}
+        if frm:
+            rng["$gte"] = _dt.fromisoformat(frm[:10]).replace(tzinfo=config.TZ).astimezone(_tz.utc).isoformat()
+        if to:
+            rng["$lt"] = (_dt.fromisoformat(to[:10]).replace(tzinfo=config.TZ) + _td(days=1)).astimezone(_tz.utc).isoformat()
+        if rng:
+            q["at"] = rng
+    except ValueError:
+        raise HTTPException(400, "Format tanggal harus YYYY-MM-DD")
+    if projectId:
+        q["projectId"] = projectId
+    if by:
+        q["byName"] = by
+    if group:
+        if group not in CHANGE_GROUPS:
+            raise HTTPException(400, "Jenis perubahan tidak dikenal")
+        q["action"] = {"$in": [k for k, v in CHANGE_ACTIONS.items() if v[0] == group]}
+    limit = max(1, min(int(limit), 1000))
+    rows = clean_all(db.activity.find(q).sort("at", -1).limit(limit + 1))
+    names = {p["id"]: p["nama"] for p in db.projects.find({}, {"id": 1, "nama": 1})}
+    out = []
+    for a in rows[:limit]:
+        g, label = CHANGE_ACTIONS.get(a.get("action"), ("proyek", "Perubahan"))
+        note = a.get("note")
+        if isinstance(note, dict):
+            a = {**a, "note": " ".join(str(v) for v in note.values())}
+        pid = a.get("projectId")
+        out.append({"id": a["id"], "at": a["at"], "by": a.get("byName") or "Sistem", "group": g, "groupLabel": CHANGE_GROUPS[g], "label": label,
+                    "text": re.sub(rf"^{re.escape(label)}:\s*", "", _change_text(a)), "projectId": pid if pid in names else None,
+                    "project": names.get(pid) or a.get("projectName"), "projectDeleted": bool(pid and pid not in names)})
+    people = sorted({x for x in db.activity.distinct("byName") if x})
+    return {"rows": out, "more": len(rows) > limit, "groups": CHANGE_GROUPS, "people": people,
+            "projects": [{"id": k, "nama": v} for k, v in sorted(names.items(), key=lambda kv: kv[1])]}
+
+
 # ---------- Notifikasi ke HP (Web Push) ----------
 @app.get("/api/push")
 def push_info(me=Depends(current_member)):
@@ -438,6 +542,7 @@ def admin_send_reset_code(mid: str, me=Depends(current_member)):
         raise HTTPException(404, "Anggota tidak ditemukan")
     code, to = _issue_code(clean(m))
     get_db().members.update_one({"id": mid}, {"$unset": {"resetRequestedAt": ""}})
+    _audit(me, "member_pin", f"Kode reset PIN dibuat untuk {m['name']}")
     return {"code": code, "sentTo": to, "minutes": RESET_TTL_MIN}
 
 
@@ -820,7 +925,8 @@ def delete_project(pid: str, me=Depends(current_member)):
         except Exception:
             pass
     db.files.delete_many({"projectId": pid})
-    db.activity.delete_many({"projectId": pid})
+    db.activity.update_many({"projectId": pid}, {"$set": {"projectName": p["nama"], "projectDeleted": True}})
+    _audit(me, "project_delete", f"Proyek {p['nama']} ({p['kode']}) dihapus beserta seluruh isinya")
     db.comments.delete_many({"projectId": pid})
     db.projects.delete_one({"id": pid})
     return {"ok": True}
@@ -1054,6 +1160,7 @@ def create_vendor(body: dict = Body(...), me=Depends(current_member)):
     v.update({"id": D.new_id(), "statusVendor": body.get("statusVendor") or "prospek", "updatedAt": D.now_utc_iso(),
               "produkBahan": body.get("produkBahan") or [], "attachments": body.get("attachments") or []})
     get_db().vendors.insert_one(v)
+    _audit(me, "vendor_add", f"Vendor ditambahkan: {v['nama']}")
     return _vendor_out(get_db().vendors.find_one({"id": v["id"]}))
 
 
@@ -1066,8 +1173,13 @@ def update_vendor(vid: str, body: dict = Body(...), me=Depends(current_member)):
     if "statusVendor" in body and body["statusVendor"] not in D.VENDOR_STATUSES:
         raise HTTPException(400, "Status vendor tidak valid")
     upd = {k: body[k] for k in VENDOR_FIELDS if k in body}
+    old = clean(db.vendors.find_one({"id": vid}))
+    changed = [VENDOR_LABELS.get(k, k) for k in upd if old.get(k) != upd[k]]
     upd["updatedAt"] = D.now_utc_iso()
     db.vendors.update_one({"id": vid}, {"$set": upd})
+    if changed:
+        _audit(me, "vendor_edit", f"Vendor {old.get('nama')}: {', '.join(changed)} diubah"
+               + (f" (status {old.get('statusVendor')} → {upd['statusVendor']})" if upd.get("statusVendor") and upd["statusVendor"] != old.get("statusVendor") else ""))
     return _vendor_out(db.vendors.find_one({"id": vid}))
 
 
@@ -1076,7 +1188,9 @@ def delete_vendor(vid: str, me=Depends(current_member)):
     require(is_head(me), "Hanya PID Head / Admin yang dapat menghapus vendor")
     if get_db().bom.count_documents({"vendorId": vid}):
         raise HTTPException(400, "Vendor masih dipakai di BOM. Ubah status menjadi blacklist bila tidak dipakai lagi")
+    v = get_db().vendors.find_one({"id": vid}) or {}
     get_db().vendors.delete_one({"id": vid})
+    _audit(me, "vendor_delete", f"Vendor dihapus: {v.get('nama') or vid}")
     return {"ok": True}
 
 
@@ -1294,6 +1408,8 @@ def update_settings(body: dict = Body(...), me=Depends(current_member)):
         for p in clean_all(get_db().projects.find({"status": {"$nin": ["done", "dropped"]}})):
             D.back_schedule(p["stages"], p.get("targetLaunch"), settings["slaDays"][p["category"]])
             get_db().projects.update_one({"id": p["id"]}, {"$set": {"stages": p["stages"]}})
+    if upd:
+        _audit(me, "settings", "Pengaturan diubah: " + ", ".join(sorted({SETTING_LABELS.get(k, k) for k in upd})))
     return S.public_settings(S.get_settings())
 
 
@@ -1302,6 +1418,7 @@ def regen_token(me=Depends(current_member)):
     require(is_head(me))
     tok = secrets.token_urlsafe(24)
     get_db().settings.update_one({"id": "settings"}, {"$set": {"shareToken": tok}})
+    _audit(me, "settings", "Link Laporan dibuat ulang; link lama tidak berlaku lagi")
     return {"shareToken": tok}
 
 
@@ -1312,6 +1429,7 @@ def set_admin_pin(body: dict = Body(...), me=Depends(current_member)):
     if not re.fullmatch(r"\d{4,6}", pin):
         raise HTTPException(400, "Admin PIN harus 4–6 digit angka")
     get_db().settings.update_one({"id": "settings"}, {"$set": {"adminPinHash": hash_pin(pin)}})
+    _audit(me, "settings", "PIN Admin diganti")
     return {"ok": True}
 
 
@@ -1337,6 +1455,16 @@ def update_member(mid: str, body: dict = Body(...), me=Depends(current_member)):
         if target and target.get("isAdmin") and admins <= 1:
             raise HTTPException(400, "Tidak bisa menonaktifkan / mencabut Admin terakhir. Jadikan member lain Admin terlebih dahulu")
     get_db().members.update_one({"id": mid}, {"$set": upd})
+    ch = []
+    if "role" in upd and upd["role"] != target["role"]:
+        ch.append(f"role {D.ROLES[target['role']]} → {D.ROLES[upd['role']]}")
+    if "active" in upd and bool(upd["active"]) != bool(target.get("active", True)):
+        ch.append("diaktifkan" if upd["active"] else "dinonaktifkan")
+    if "isAdmin" in upd and bool(upd["isAdmin"]) != bool(target.get("isAdmin")):
+        ch.append("dijadikan Admin" if upd["isAdmin"] else "hak Admin dicabut")
+    ch += [f"{'nama' if k == 'name' else 'email' if k == 'email' else 'No. HP'} diubah" for k in ("name", "email", "phone") if k in upd and upd[k] != target.get(k)]
+    if ch:
+        _audit(me, "member_edit", f"Anggota {target['name']}: {', '.join(ch)}")
     if upd.get("active") is False:
         get_db().sessions.delete_many({"memberId": mid})
     return {"ok": True}
@@ -1353,6 +1481,7 @@ def approve_member(mid: str, me=Depends(current_member)):
     if holder:
         raise HTTPException(409, f"Role {SINGLE_ROLES[m['role']]} sudah dipegang {holder['name']}. Ubah role pendaftar dulu, lalu setujui")
     db.members.update_one({"id": mid}, {"$set": {"active": True, "pending": False, "approvedBy": me["name"], "approvedAt": D.now_utc_iso()}})
+    _audit(me, "member_approve", f"Pendaftaran {m['name']} ({D.ROLES[m['role']]}) disetujui")
     if m.get("phone"):
         WA.send_async([m["phone"]], f"Akun PID Dashboard Anda sudah disetujui. Silakan login: {WA.link()}", "decisionResult")
     return {"ok": True}
@@ -1366,6 +1495,7 @@ def reject_member(mid: str, me=Depends(current_member)):
     if not m or not m.get("pending"):
         raise HTTPException(400, "Hanya pendaftar yang belum disetujui yang bisa ditolak. Member aktif cukup dinonaktifkan")
     db.members.delete_one({"id": mid})
+    _audit(me, "member_reject", f"Pendaftaran {m['name']} ditolak")
     return {"ok": True}
 
 
@@ -1386,6 +1516,7 @@ def admin_create_member(body: RegisterIn, me=Depends(current_member)):
          "pinHash": hash_pin(body.pin), "active": True, "pending": False, "isAdmin": False, "failedPins": 0, "lockedUntil": None,
          "createdAt": D.now_utc_iso(), "createdBy": me["name"]}
     db.members.insert_one(m)
+    _audit(me, "member_add", f"Anggota ditambahkan: {m['name']} ({D.ROLES[m['role']]})")
     return {"ok": True, "id": m["id"]}
 
 
@@ -1397,6 +1528,8 @@ def reset_pin(mid: str, body: dict = Body(...), me=Depends(current_member)):
         raise HTTPException(400, "PIN baru harus 4–6 digit angka")
     get_db().members.update_one({"id": mid}, {"$set": {"pinHash": hash_pin(pin), "failedPins": 0, "lockedUntil": None},
                                               "$unset": {"resetRequestedAt": "", "resetCodeHash": "", "resetCodeExp": ""}})
+    t = get_db().members.find_one({"id": mid}) or {}
+    _audit(me, "member_pin", f"PIN {t.get('name') or mid} diganti oleh Admin")
     return {"ok": True}
 
 
@@ -1533,6 +1666,8 @@ def add_vendor_price(vid: str, body: dict = Body(...), me=Depends(current_member
     row = {"id": D.new_id(), "vendorId": vid, "bahan": bahan, "unit": body.get("unit", "kg"), "harga": harga,
            "berlakuMulai": mulai, "catatan": body.get("catatan", ""), "byName": me["name"], "at": D.now_utc_iso()}
     db.vendorPrices.insert_one(row)
+    _audit(me, "vendor_price", f"Harga {bahan} dari {(db.vendors.find_one({'id': vid}) or {}).get('nama', 'vendor')}: "
+                               f"Rp{round(harga):,}".replace(",", ".") + f" per {row['unit']}, berlaku {mulai}")
     res = PR.apply_prices(vid, me) if mulai <= D.fdate(D.today()) else {"kandidatUpdated": 0, "alerts": [], "terjadwal": True}
     return {"price": clean(row), **res, **PR.price_list(vid)}
 
@@ -1585,6 +1720,7 @@ def reset_data(body: dict = Body(...), me=Depends(current_member)):
     db.slots.delete_many({})
     db.settings.update_one({"id": "settings"}, {"$set": {"lastWeeklyText": "", "lastWeeklyAt": None, "slotStart": {}, "suppressedSlots": []}})
     S.ensure_slots(force=True)
+    _audit(me, "reset", f"Reset data ({'semua data' if scope == 'semua' else 'data proyek'}); backup {backup.get('file')}")
     log_line = f"Reset data ({scope}) oleh {me['name']}; backup {backup.get('file')}"
     logging.getLogger("pid").warning(log_line)
     db.reminderlog.insert_one({"date": D.fdate(D.today()), "slot": "reset", "sentAt": D.now_utc_iso(), "recipients": [], "result": {"scope": scope, "by": me["name"], "backup": backup.get("file"), "counts": counts}})

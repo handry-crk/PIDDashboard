@@ -6,6 +6,11 @@ from .domain import ROLES
 
 # Pembaruan fitur, terbaru di atas. Tambahkan entri setiap rilis fitur (perubahan teks kecil tidak perlu).
 UPDATES = [
+    {"id": "2026-12-20-aktivitas-tim", "date": "2026-12-20", "title": "Aktivitas tim: siapa online & riwayat perubahan",
+     "body": "Halaman baru untuk PID Head: daftar siapa yang sedang membuka aplikasi, dan riwayat semua perubahan "
+             "(proyek, keputusan, ide, vendor, anggota, pengaturan) yang bisa disaring per orang, proyek, dan tanggal. "
+             "Buka lewat menu Saya → Aktivitas tim.",
+     "link": "/aktivitas", "roles": ["pid_head"]},
     {"id": "2026-12-20-laporan-periode", "date": "2026-12-20", "title": "Laporan periode untuk Direksi",
      "body": "Di halaman Laporan ada tab Laporan periode: pilih bulan ini, bulan lalu, 2 mingguan, atau rentang tanggal sendiri, "
              "lalu unduh deck PowerPoint atau simpan sebagai PDF.",
@@ -30,7 +35,7 @@ UPDATES = [
 ]
 
 PAGES = {"/beranda": "Beranda", "/direksi": "Report Direksi", "/proyek": "Proyek", "/kandidat": "Kandidat",
-         "/vendor": "Vendor", "/kalender": "Kalender", "/launch": "Launch board", "/saya": "Saya", "/timeline": "Jadwal bulanan", "/keputusan": "Keputusan",
+         "/vendor": "Vendor", "/kalender": "Kalender", "/launch": "Launch board", "/saya": "Saya", "/timeline": "Jadwal bulanan", "/aktivitas": "Aktivitas tim", "/keputusan": "Keputusan",
          "/laporan": "Laporan", "/harga": "Harga", "/survey": "Survey"}
 
 crk = CRKActivity(

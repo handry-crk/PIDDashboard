@@ -40,6 +40,7 @@ KINDS = ("masuk", "aktivasi", "gagal masuk", "keluar", "halaman", "pengumuman")
 PAGE_RX = re.compile(r"^/[A-Za-z0-9/_:.-]{0,79}$")
 LINK_RX = re.compile(r"^/[A-Za-z0-9/_:.?=&#-]{0,119}$")
 C_LOG, C_ANN, C_READ = "crk_activity", "crk_announcements", "crk_reads"
+ONLINE_MINUTES = 5   # dianggap online bila aplikasi terbuka dalam 5 menit terakhir
 
 
 def iso(dt: datetime | None = None) -> str:
@@ -198,6 +199,8 @@ class CRKActivity:
                 "ip": client_ip(request)})
             if uid and kind in ("masuk", "aktivasi"):
                 await self.store.put(C_READ, uid, {"last_login_at": at})
+            if uid and kind == "keluar":
+                await self.store.put(C_READ, uid, {"last_seen_at": None})
             await self._maybe_prune()
         except Exception:  # noqa: BLE001 - log tidak boleh mengganggu login
             import logging
@@ -240,6 +243,21 @@ class CRKActivity:
         items = [i for i in items if self._visible(i, role)]
         return sorted(items, key=lambda i: (i["date"], i.get("at") or i["id"]), reverse=True)
 
+    async def _seen(self, user, request: Request | None = None, page: str | None = None) -> None:
+        """Catat 'terakhir terlihat' untuk daftar Sedang online. Tidak pernah melempar error."""
+        try:
+            uid, name, role = self._who(user)
+            if not uid:
+                return
+            doc = {"last_seen_at": iso(), "name": name, "role": role}
+            if request is not None:
+                doc["device"] = device(request.headers.get("user-agent"))
+            if page and PAGE_RX.match(page):
+                doc["page"] = re.sub(r"/(?=[^/]*\d)[A-Za-z0-9_-]{6,}", "/:id", page)
+            await self.store.put(C_READ, uid, doc)
+        except Exception:  # noqa: BLE001
+            pass
+
     async def _reads(self, uid: str, items: list[dict]) -> dict:
         doc = await self.store.find_one(C_READ, {"_id": uid})
         if not doc or "ids" not in doc:
@@ -270,7 +288,7 @@ class CRKActivity:
                     "kinds": list(KINDS)}
 
         @r.get("/updates")
-        async def updates(u=Depends(dep)):
+        async def updates(request: Request, u=Depends(dep)):
             uid, _, role = self._who(u)
             items = await self.items_for(role)
             rd = await self._reads(uid, items)
@@ -279,8 +297,15 @@ class CRKActivity:
                 i["read"] = i["id"] in read
             unread = [i["id"] for i in items if not i["read"]]
             snoozed, last_login = rd.get("snoozed_at"), rd.get("last_login_at")
-            popup = bool(unread) and self.mode == "full" and (not snoozed or (last_login and last_login > snoozed))
-            return {"items": items, "unread": len(unread), "popup": unread if popup else []}
+            if not snoozed or (last_login and last_login > snoozed) or "snoozed_ids" not in rd:
+                pop = unread                       # belum pernah ditunda, sudah login ulang, atau data lama
+            else:
+                held = set(rd.get("snoozed_ids") or [])
+                pop = [i for i in unread if i not in held]   # pembaruan yang terbit sesudah ditunda tetap muncul
+            if self.mode != "full":
+                pop = []
+            await self._seen(u, request)
+            return {"items": items, "unread": len(unread), "popup": pop}
 
         @r.post("/updates/read")
         async def mark_read(body: dict = Body(...), u=Depends(dep)):
@@ -294,9 +319,26 @@ class CRKActivity:
 
         @r.post("/updates/snooze")
         async def snooze(u=Depends(dep)):
-            uid, _, _ = self._who(u)
-            await self.store.put(C_READ, uid, {"snoozed_at": iso()})
+            uid, _, role = self._who(u)
+            items = await self.items_for(role)
+            read = set((await self._reads(uid, items)).get("ids") or [])
+            await self.store.put(C_READ, uid, {"snoozed_at": iso(), "snoozed_ids": [i["id"] for i in items if i["id"] not in read]})
             return {"ok": True}
+
+        @r.post("/ping")
+        async def ping(request: Request, body: dict = Body(default={}), u=Depends(dep)):
+            """Tanda aplikasi sedang terbuka (dipanggil widget tiap 2 menit selama tab aktif)."""
+            await self._seen(u, request, str(body.get("page") or "")[:80] or None)
+            return {"ok": True}
+
+        @r.get("/online")
+        async def online(u=Depends(dep)):
+            need_log(u)
+            since = iso(datetime.now(UTC) - timedelta(minutes=ONLINE_MINUTES))
+            rows = await self.store.find(C_READ, {"last_seen_at": {"$gte": since}}, 200, sort_desc="last_seen_at")
+            return [{"name": x.get("name"), "role": x.get("role"), "role_label": self.roles.get(x.get("role"), x.get("role")),
+                     "last_seen_at": x.get("last_seen_at"), "page": x.get("page"),
+                     "page_label": self.page_labels.get(x.get("page") or "", None), "device": x.get("device")} for x in rows]
 
         @r.post("/announcements", status_code=201)
         async def create_ann(request: Request, body: dict = Body(...), u=Depends(dep)):
@@ -349,6 +391,7 @@ class CRKActivity:
                                                    "at": {"$gte": since}}, 1)
             if not recent:
                 await self.record("halaman", u, request, page=page)
+            await self._seen(u, request, page)
             return {"ok": True}
 
         def _flt(kind, user, frm, to) -> dict:

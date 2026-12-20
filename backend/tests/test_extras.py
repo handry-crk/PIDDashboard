@@ -399,7 +399,10 @@ def test_audit_fixes(c):
     db = dbmod.get_db()
     assert db.activity.count_documents({"projectId": pid}) > 0
     assert c.delete(f"/api/projects/{pid}", headers=H(th)).status_code == 200
-    assert db.activity.count_documents({"projectId": pid}) == 0 and db.kandidat.count_documents({"projectId": pid}) == 0
+    assert db.kandidat.count_documents({"projectId": pid}) == 0 and db.comments.count_documents({"projectId": pid}) == 0
+    # the history survives, labelled with the deleted project's name
+    kept = db.activity.find_one({"projectId": pid})
+    assert kept["projectDeleted"] is True and kept["projectName"] == "Audit Mundur"
 
 
 def test_whatsapp_off_uses_email(c, monkeypatch):
@@ -492,3 +495,49 @@ def test_period_report(c):
     prs = Presentation(io.BytesIO(x.content))
     texts = " ".join(sh.text_frame.text for sl in prs.slides for sh in sl.shapes if sh.has_text_frame)
     assert len(prs.slides) >= 6 and "Executive" in texts and "Laporan Periode" in texts
+
+
+def test_changes_history_and_online(c):
+    th = c.post("/api/auth/admin-login", json={"pin": "1234"}).json()["token"]
+    c.put("/api/settings", headers=H(th), json={"stalledDays": 6})
+    mid = c.post("/api/members", headers=H(th), json={"name": "Riwayat Staf", "role": "pid_staff", "pin": "5555"}).json()["id"]
+    c.put(f"/api/members/{mid}", headers=H(th), json={"role": "viewer"})
+    vid = c.post("/api/vendors", headers=H(th), json={"nama": "PT Riwayat"}).json()["id"]
+    c.post(f"/api/vendors/{vid}/prices", headers=H(th), json={"bahan": "Tepung", "harga": "12.500", "unit": "kg"})
+    pid = c.post("/api/projects", headers=H(th), json={"nama": "Proyek Riwayat", "category": "minuman", "targetLaunch": "2027-11-01"}).json()["project"]["id"]
+    ts = c.post("/api/auth/login", json={"memberId": mid, "pin": "5555"}).json()["token"]
+    assert c.get("/api/changes", headers=H(ts)).status_code == 403
+    d = c.get("/api/changes", headers=H(th)).json()
+    texts = " | ".join(f"{r['label']}: {r['text']}" for r in d["rows"])
+    for want in ["batas lama tanpa update", "Anggota ditambahkan: Riwayat Staf (PID", "role PID Staff / R&D → ", "Vendor ditambahkan: PT Riwayat", "Rp12.500 per kg", "Proyek dibuat"]:
+        assert want in texts, want
+    assert d["rows"][0]["at"] >= d["rows"][-1]["at"]
+    only = c.get("/api/changes?group=anggota", headers=H(th)).json()["rows"]
+    assert only and all(r["group"] == "anggota" for r in only)
+    assert all(r["projectId"] == pid for r in c.get(f"/api/changes?projectId={pid}", headers=H(th)).json()["rows"])
+    assert c.get("/api/changes?frm=2020-01-01&to=2020-01-31", headers=H(th)).json()["rows"] == []
+    assert c.get("/api/changes?group=apa", headers=H(th)).status_code == 400
+    # deleted project keeps its name in the history
+    c.delete(f"/api/projects/{pid}", headers=H(th))
+    rows = c.get("/api/changes?group=proyek", headers=H(th)).json()["rows"]
+    assert any(r["label"] == "Proyek dihapus" and "Proyek Riwayat" in r["text"] for r in rows)
+    assert any(r["project"] == "Proyek Riwayat" and r["projectDeleted"] and r["projectId"] is None for r in rows)
+    # online list: staff pings, head sees them; after logout they are gone
+    assert c.get("/api/crk/online", headers=H(ts)).status_code == 403
+    assert c.post("/api/crk/ping", headers=H(ts), json={"page": "/proyek"}).status_code == 200
+    on = c.get("/api/crk/online", headers=H(th)).json()
+    me = next(x for x in on if x["name"] == "Riwayat Staf")
+    assert me["page_label"] == "Proyek" and me["role_label"] == "Viewer"
+    c.post("/api/auth/logout", headers=H(ts))
+    assert all(x["name"] != "Riwayat Staf" for x in c.get("/api/crk/online", headers=H(th)).json())
+    # pop-up: snoozed updates stay quiet, a newer one still pops up without logging in again
+    from app.crk_setup import crk, UPDATES
+    u = c.get("/api/crk/updates", headers=H(th)).json()
+    assert u["popup"]
+    c.post("/api/crk/updates/snooze", headers=H(th))
+    assert c.get("/api/crk/updates", headers=H(th)).json()["popup"] == []
+    crk.updates.insert(0, {"id": "tes-baru", "date": "2026-12-21", "title": "Tes", "body": "x", "link": None, "roles": None})
+    try:
+        assert c.get("/api/crk/updates", headers=H(th)).json()["popup"] == ["tes-baru"]
+    finally:
+        crk.updates.pop(0)

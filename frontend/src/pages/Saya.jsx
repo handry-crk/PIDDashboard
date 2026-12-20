@@ -149,6 +149,10 @@ function Admin({ state, reload }) {
         </div>
       </Section>
 
+      <button onClick={() => go('#/aktivitas')} className="card mb-4 flex w-full items-center justify-between gap-3 p-3 text-left">
+        <span><span className="block text-[15px] font-bold">Aktivitas tim</span><span className="block text-xs text-char/65">Siapa yang sedang online dan riwayat semua perubahan</span></span>
+        <span className="text-lg font-bold text-bata">›</span>
+      </button>
       <Akses state={state} reload={reload} mode={s.registrationMode || 'approval'} domain={s.emailDomain ?? ''} saveSettings={saveSettings} />
 
       <Section fold defaultOpen={false} title="Anggota tim" sub="Role, aktif/nonaktif, reset PIN">
