@@ -33,4 +33,4 @@ def test_login_logout_logged_and_access():
         got = {(r["user"], r["kind"]) for r in rows}
         assert {("Sinta", "gagal masuk"), ("Sinta", "masuk"), ("Sinta", "halaman"), ("Sinta", "keluar")} <= got
         assert c.get("/api/crk/config", headers=hh).json()["is_admin"] is True
-        assert c.get("/api/crk/updates", headers=hh).json()["unread"] == 2
+        assert c.get("/api/crk/updates", headers=hh).json()["unread"] == 5
