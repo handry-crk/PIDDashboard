@@ -23,6 +23,10 @@ input, select, textarea { font-size: 16px; }
   .no-scrollbar { overflow: visible !important; }
   .card { break-inside: avoid; }
   .tl-row, .agenda-row { break-inside: avoid; }
+  .pr-page { break-after: page; }
+  .pr-page:last-child { break-after: auto; }
+  .pr-report tr { break-inside: avoid; }
+  .pr-report .card { break-inside: auto; overflow: visible !important; }
   .agenda-block .card { break-inside: auto; }
 }
 

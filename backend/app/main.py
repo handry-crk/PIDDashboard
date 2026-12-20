@@ -17,7 +17,7 @@ from .auth import (hash_pin, verify_pin, new_session, current_member, is_head, i
 from .db import get_db, clean, clean_all, ping
 from .seed import seed_whiteboard
 from .survey import router as survey_router, _survey_info
-from . import wa as WA, launchboard as LB, pricing as PR, storage as ST, push as PUSH
+from . import wa as WA, launchboard as LB, pricing as PR, storage as ST, push as PUSH, period_report as PRD
 from fastapi.responses import RedirectResponse
 
 from contextlib import asynccontextmanager
@@ -1197,6 +1197,41 @@ def _check_token(t):
 def report(t: str = ""):
     _check_token(t)
     return S.report_payload()
+
+
+def _kandidat_costs(ks):
+    """HPP, harga, dan food cost per kandidat (untuk laporan periode)."""
+    db, settings = get_db(), S.get_settings()
+    for k in ks:
+        bom = clean_all(db.bom.find({"kandidatId": k["id"]}))
+        k["screeningTotal"] = S_total(k, settings)
+        _, k["hpp"] = PR.kandidat_hpp(k, bom)
+        k["porsiHpp"] = D.porsi_rows(k.get("recipe"), k.get("concept"), k["hpp"])
+        k["foodCostPct"] = k["porsiHpp"][0]["foodCostPct"] if k["porsiHpp"] else None
+    return ks
+
+
+def _period(frm, to):
+    try:
+        settings = S.get_settings()
+        projects, _ = S.all_projects_enriched(settings)
+        return PRD.build(frm, to, _kandidat_costs, projects, settings)
+    except ValueError as e:
+        raise HTTPException(400, str(e) if "Tanggal" in str(e) or "Rentang" in str(e) else "Format tanggal harus YYYY-MM-DD")
+
+
+@app.get("/api/report/period")
+def report_period(t: str = "", frm: str = "", to: str = ""):
+    _check_token(t)
+    return _period(frm, to)
+
+
+@app.get("/api/report/period.pptx")
+def report_period_pptx(t: str = "", frm: str = "", to: str = ""):
+    _check_token(t)
+    r = _period(frm, to)
+    return Response(PRD.to_pptx(r), media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    headers={"Content-Disposition": f'attachment; filename="Laporan-PID-{frm}-sd-{to}.pptx"'})
 
 
 @app.get("/api/report/weekly-text", response_class=PlainTextResponse)

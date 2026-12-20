@@ -456,3 +456,39 @@ def test_push_notifications(c, monkeypatch):
     monkeypatch.setattr(PUSH, "_send", boom)
     assert c.post("/api/push/test", headers=H(th)).status_code == 400
     assert c.get("/api/push", headers=H(th)).json()["devices"] == 0
+
+
+def test_period_report(c):
+    import io
+    from pptx import Presentation
+    from app import period_report as PRD
+    assert PRD.period_label("2026-12-01", "2026-12-31") == "Desember 2026"
+    assert PRD.period_label("2026-12-16", "2026-12-31") == "16–31 Desember 2026"
+    assert PRD.period_label("2026-11-20", "2027-01-05") == "20 Nov 2026 – 5 Jan 2027"
+    th = c.post("/api/auth/admin-login", json={"pin": "1234"}).json()["token"]
+    tok = c.get("/api/state", headers=H(th)).json()["settings"]["shareToken"]
+    pid = c.post("/api/projects", headers=H(th), json={"nama": "Laporan Periode", "category": "minuman", "targetLaunch": "2027-10-01"}).json()["project"]["id"]
+    c.post("/api/kandidat", headers=H(th), json={"projectId": pid, "nama": "Es Periode"})
+    c.post(f"/api/projects/{pid}/stage", headers=H(th), json={"to": 1})
+    c.post(f"/api/projects/{pid}/stage", headers=H(th), json={"to": 2})
+    from datetime import datetime as _dt
+    from app.config import TZ as _tz
+    today = _dt.now(_tz).date().isoformat()   # the activity log uses the real clock
+    q = f"t={tok}&frm={today}&to={today}"
+    assert c.get(f"/api/report/period?frm={today}&to={today}").status_code == 404          # needs the share token
+    assert c.get(f"/api/report/period?t={tok}&frm=2026-12-31&to=2026-12-01").status_code == 400
+    assert c.get(f"/api/report/period?t={tok}&frm=abc&to=2026-12-01").status_code == 400
+    assert c.get(f"/api/report/period?t={tok}&frm=2020-01-01&to=2026-12-01").status_code == 400
+    r = c.get(f"/api/report/period?{q}").json()
+    ev = [e for e in r["events"] if e["projectId"] == pid]
+    assert [e["kind"] for e in ev] == ["Proyek baru", "Tahap selesai"] and r["counts"]["ideBaru"] >= 1 and r["counts"]["tahapSelesai"] >= 1
+    d = next(x for x in r["details"] if x["id"] == pid)
+    assert d["stageN"] == 2 and d["stages"][0]["state"] == "Selesai" and d["kandidat"][0]["nama"] == "Es Periode"
+    # nothing from today leaks into an older period
+    old = c.get(f"/api/report/period?t={tok}&frm=2026-01-01&to=2026-01-31").json()
+    assert not [e for e in old["events"] if e["projectId"] == pid] and old["label"] == "Januari 2026"
+    x = c.get(f"/api/report/period.pptx?{q}")
+    assert x.status_code == 200 and "attachment" in x.headers["content-disposition"]
+    prs = Presentation(io.BytesIO(x.content))
+    texts = " ".join(sh.text_frame.text for sl in prs.slides for sh in sl.shapes if sh.has_text_frame)
+    assert len(prs.slides) >= 6 and "Executive" in texts and "Laporan Periode" in texts
