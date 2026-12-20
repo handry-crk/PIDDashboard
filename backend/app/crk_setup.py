@@ -6,6 +6,18 @@ from .domain import ROLES
 
 # Pembaruan fitur, terbaru di atas. Tambahkan entri setiap rilis fitur (perubahan teks kecil tidak perlu).
 UPDATES = [
+    {"id": "2026-12-20-laporan-periode", "date": "2026-12-20", "title": "Laporan periode untuk Direksi",
+     "body": "Di halaman Laporan ada tab Laporan periode: pilih bulan ini, bulan lalu, 2 mingguan, atau rentang tanggal sendiri, "
+             "lalu unduh deck PowerPoint atau simpan sebagai PDF.",
+     "link": None, "roles": ["pid_head", "pid_supervisor"]},
+    {"id": "2026-12-19-notifikasi-hp", "date": "2026-12-19", "title": "Notifikasi ke HP",
+     "body": "Aktifkan di menu Saya → Notifikasi di HP ini. PID Head mendapat notifikasi saat ada permintaan keputusan, "
+             "pendaftar baru, atau permintaan reset PIN. Penanggung jawab proyek mendapat notifikasi saat keputusan keluar.",
+     "link": "/saya", "roles": None},
+    {"id": "2026-12-19-jadwal-bulanan", "date": "2026-12-19", "title": "Jadwal bulanan lebih ringkas",
+     "body": "Satu baris per proyek dengan status sesuai jadwal atau telat berapa hari, sebulan penuh muat di layar HP, "
+             "dan agenda Direksi dipisah dari target tim PID.",
+     "link": "/timeline", "roles": None},
     {"id": "2026-12-15-log", "date": "2026-12-15", "title": "Yang baru & Log aktivitas",
      "body": "Pembaruan aplikasi kini tampil saat Anda masuk, dan semua riwayatnya ada di ikon lonceng di header. "
              "PID Head bisa membuat pengumuman untuk peran tertentu dan melihat Log aktivitas: siapa masuk, kapan, "
@@ -18,7 +30,7 @@ UPDATES = [
 ]
 
 PAGES = {"/beranda": "Beranda", "/direksi": "Report Direksi", "/proyek": "Proyek", "/kandidat": "Kandidat",
-         "/vendor": "Vendor", "/kalender": "Kalender", "/launch": "Launch board", "/saya": "Saya",
+         "/vendor": "Vendor", "/kalender": "Kalender", "/launch": "Launch board", "/saya": "Saya", "/timeline": "Jadwal bulanan", "/keputusan": "Keputusan",
          "/laporan": "Laporan", "/harga": "Harga", "/survey": "Survey"}
 
 crk = CRKActivity(
